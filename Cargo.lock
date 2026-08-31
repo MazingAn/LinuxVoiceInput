@@ -1478,6 +1478,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lvi-spike-gpu"
+version = "0.1.0"
+dependencies = [
+ "lvi-core",
+ "sherpa-onnx",
+]
+
+[[package]]
 name = "mach2"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
