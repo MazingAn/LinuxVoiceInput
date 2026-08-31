@@ -81,13 +81,18 @@ impl AsyncEngine {
                 };
                 let _ = ready_tx.send(Ok(()));
                 for (id, samples, hint) in req_rx.iter() {
-                    match provider.transcribe(&TranscribeRequest { samples, context: Some(hint) }) {
-                        Ok(r) => {
-                            if res_tx.send((id, r.text, r.elapsed)).is_err() {
-                                break;
-                            }
+                    // 协议不变量：每请求必回包（失败回空文本），否则收割方会死等。
+                    let out = match provider
+                        .transcribe(&TranscribeRequest { samples, context: Some(hint) })
+                    {
+                        Ok(r) => (id, r.text, r.elapsed),
+                        Err(e) => {
+                            eprintln!("engine-{tag} 识别失败: {e}");
+                            (id, String::new(), std::time::Duration::ZERO)
                         }
-                        Err(e) => eprintln!("engine-{tag} 识别失败: {e}"),
+                    };
+                    if res_tx.send(out).is_err() {
+                        break;
                     }
                 }
             })

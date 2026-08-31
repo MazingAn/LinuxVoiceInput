@@ -211,14 +211,27 @@ pub struct SpeechSegmenter {
 
 /// 连续说话的强制切段上限（实测 max_speech_duration 在本版本不生效，
 /// 连续 19s 无停顿语音只出一段——草稿必须按时到达，ADR-012 实时性）。
-const FORCE_SPLIT_SAMPLES: usize = 16_000 * 3;
+/// 环境变量 LVI_FORCE_SPLIT_SECS 可覆盖（夜间参数扫描用）。
+fn force_split_samples() -> usize {
+    let secs: f32 = std::env::var("LVI_FORCE_SPLIT_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3.0);
+    (16_000.0 * secs) as usize
+}
 
 impl SpeechSegmenter {
     pub fn new(model_path: &Path) -> Result<Self, AsrError> {
         let mut silero = SileroVadModelConfig::default();
         silero.model = Some(model_path.display().to_string());
-        silero.threshold = 0.5;
-        silero.min_silence_duration = 0.25;
+        silero.threshold = std::env::var("LVI_VAD_THRESHOLD")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.5);
+        silero.min_silence_duration = std::env::var("LVI_VAD_MIN_SILENCE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.25);
         silero.min_speech_duration = 0.25;
         silero.max_speech_duration = 5.0;
         let config = VadModelConfig {
@@ -256,7 +269,7 @@ impl SpeechSegmenter {
                     self.vad.pop();
                 }
                 self.since_flush += 512;
-                if self.since_flush >= FORCE_SPLIT_SAMPLES {
+                if self.since_flush >= force_split_samples() {
                     out.extend(self.flush());
                 }
             }
@@ -285,10 +298,11 @@ mod tests {
         // 无法在单测中加载 VAD 模型——这里验证计数逻辑：since_flush 达上限即清零。
         let mut seg_count = 0;
         let mut since_flush = 0usize;
-        let samples = vec![0.0f32; FORCE_SPLIT_SAMPLES * 2 + 512];
+        let cap = force_split_samples();
+        let samples = vec![0.0f32; cap * 2 + 512];
         for chunk in samples.chunks(512) {
             since_flush += chunk.len();
-            if since_flush >= FORCE_SPLIT_SAMPLES {
+            if since_flush >= cap {
                 seg_count += 1;
                 since_flush = 0;
             }
