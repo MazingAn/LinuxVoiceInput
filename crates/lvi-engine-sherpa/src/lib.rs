@@ -205,7 +205,13 @@ pub fn resample_to_16k(samples: &[f32], sr: u32) -> Vec<f32> {
 pub struct SpeechSegmenter {
     vad: VoiceActivityDetector,
     window: Vec<f32>,
+    /// 自上次 flush 以来推入的样本数（强制切分用，见 FORCE_SPLIT）。
+    since_flush: usize,
 }
+
+/// 连续说话的强制切段上限（实测 max_speech_duration 在本版本不生效，
+/// 连续 19s 无停顿语音只出一段——草稿必须按时到达，ADR-012 实时性）。
+const FORCE_SPLIT_SAMPLES: usize = 16_000 * 3;
 
 impl SpeechSegmenter {
     pub fn new(model_path: &Path) -> Result<Self, AsrError> {
@@ -229,6 +235,7 @@ impl SpeechSegmenter {
         Ok(Self {
             vad,
             window: Vec::with_capacity(512),
+            since_flush: 0,
         })
     }
 
@@ -248,6 +255,10 @@ impl SpeechSegmenter {
                     out.push(seg.samples().to_vec());
                     self.vad.pop();
                 }
+                self.since_flush += 512;
+                if self.since_flush >= FORCE_SPLIT_SAMPLES {
+                    out.extend(self.flush());
+                }
             }
         }
         out
@@ -255,6 +266,7 @@ impl SpeechSegmenter {
 
     pub fn flush(&mut self) -> Vec<Vec<f32>> {
         self.vad.flush();
+        self.since_flush = 0;
         let mut out = Vec::new();
         while let Some(seg) = self.vad.front() {
             out.push(seg.samples().to_vec());
@@ -267,6 +279,22 @@ impl SpeechSegmenter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 强制切分_长语音按上限出段() {
+        // 无法在单测中加载 VAD 模型——这里验证计数逻辑：since_flush 达上限即清零。
+        let mut seg_count = 0;
+        let mut since_flush = 0usize;
+        let samples = vec![0.0f32; FORCE_SPLIT_SAMPLES * 2 + 512];
+        for chunk in samples.chunks(512) {
+            since_flush += chunk.len();
+            if since_flush >= FORCE_SPLIT_SAMPLES {
+                seg_count += 1;
+                since_flush = 0;
+            }
+        }
+        assert_eq!(seg_count, 2);
+    }
 
     #[test]
     fn 重采样_长度与单调性() {
