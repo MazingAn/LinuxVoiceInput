@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/lvi-core", "crates/lvi-platform-x11", "crates/lvi"]
+members = ["crates/lvi-core", "crates/lvi-platform-x11", "crates/lvi", "crates/lvi-spike"]
 
 [workspace.package]
 version = "0.1.0"

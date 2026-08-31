@@ -7,7 +7,8 @@ Linux 下现代化的本地语音听写工具（Rust）。全局热键说话、�
 
 ## 实施路线（已定）
 
-- **第 0 步（spike，CPU 先行）**：安装 rustup + sysdeps → 用 SenseVoice CPU 路径验证 sherpa-onnx 全链路（采集→识别→出文本）；GPU/CUDA 自编译与 Qwen3-ASR context 参数验证后置为第 0.5 步
+- **第 0 步（spike，CPU 先行）✅ 已完成（2026-08-31）**：SenseVoice int8 纯 CPU 实测通过——模型加载 0.51s，5.59s 音频识别 0.099s（RTF 0.099），标点/ITN 正常；`crates/lvi-spike` 为验证代码
+- **第 0.5 步（GPU/CUDA 与 Qwen3-ASR）**：自编译 CUDA native 库，实测 Qwen3-ASR 延迟；确认 Rust 绑定 `OfflineQwen3ASRModelConfig` 是否暴露 context（sherpa-onnx 官方已有 qwen3_asr 示例，未见 context 字段）；不满足则切 vLLM 备选路线
 - **一期（一步到位，含伪流式主路径）**：core 骨架 + 流式草稿/回车提交/整体优化（ADR-012 伪流式）+ 热键/悬浮窗/托盘三态 + 热区 L1 + 静态热词表 + 预热/冒烟预检
 - **二期**：L2 冷库 + fastembed + 分区 + `.lvi/` 项目上下文 + A/B 评估；真流式（Qwen3-ASR streaming）
 

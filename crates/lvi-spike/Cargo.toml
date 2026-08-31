@@ -1,0 +1,10 @@
+[package]
+name = "lvi-spike"
+description = "第 0 步技术验证：sherpa-onnx + SenseVoice CPU 链路（README 实施路线）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lvi-core = { path = "../lvi-core" }
+sherpa-onnx = "1.13"
