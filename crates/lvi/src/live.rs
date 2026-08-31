@@ -428,7 +428,10 @@ fn handle_cmd(
                 u.started_at = None;
                 println!("✕ 已取消并清稿");
             }
-            Command::RunOptimization => unreachable!("由 StopCapture 路径直接提交终稿请求"),
+            Command::RunOptimization => {
+                // 终稿请求已在 StopCapture 时经异步终稿线程提交；此命令为
+                // 状态机兼容保留（ADR-005 原语义），此处无事可做。
+            }
         }
     }
     Ok(())
