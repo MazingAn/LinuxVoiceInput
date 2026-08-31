@@ -29,6 +29,7 @@ pub fn run_overlay(
             Ok(Box::new(OverlayApp {
                 state,
                 cmd_tx,
+                applied_pos: None,
             }))
         }),
     )
@@ -63,6 +64,7 @@ fn load_cjk_font(cc: &eframe::CreationContext<'_>) {
 struct OverlayApp {
     state: Arc<Mutex<UiState>>,
     cmd_tx: Sender<UiCmd>,
+    applied_pos: Option<(i32, i32)>,
 }
 
 impl OverlayApp {
@@ -74,6 +76,16 @@ impl OverlayApp {
 impl eframe::App for OverlayApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let snap = self.state.lock().expect("ui state").clone();
+
+        // 跟随光标：录音启动时协调线程给出目标位置，此处应用一次
+        if snap.window_pos != self.applied_pos {
+            self.applied_pos = snap.window_pos;
+            if let Some((x, y)) = snap.window_pos {
+                let px = ((x + 28).max(8)) as f32;
+                let py = ((y - 150).max(8)) as f32;
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::Pos2::new(px, py)));
+            }
+        }
 
         // 状态颜色与提示
         let (dot, dot_color) = match snap.phase {
@@ -155,7 +167,7 @@ impl eframe::App for OverlayApp {
                 });
             });
 
-        // 状态变化时保持刷新（电平条/计时需要连续帧）
-        ctx.request_repaint_after(std::time::Duration::from_millis(66));
+        // 电平条/计时需要连续帧；16ms ≈ 60fps
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
 }

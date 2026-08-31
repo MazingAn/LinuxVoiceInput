@@ -7,8 +7,10 @@
 //! - `mic`（feature 门控）：[`mic::MicInput`] —— cpal 库路线采集（ADR-003/011）：
 //!   RT 回调只写无锁 SPSC 环形缓冲，消费线程做混音/重采样并交付 16kHz mono 分块。
 //!   编译要求 libasound2-dev + pkg-config。
+//! - cursor：全局光标位置查询（悬浮窗跟随光标）
 //! - ContextSource / HotkeySource / TrayFront 随一期增量落位。
 
+pub mod cursor;
 pub mod injector;
 
 #[cfg(feature = "mic")]
