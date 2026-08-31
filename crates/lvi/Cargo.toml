@@ -11,3 +11,4 @@ path = "src/main.rs"
 
 [dependencies]
 lvi-core = { path = "../lvi-core" }
+lvi-engine-sherpa = { path = "../lvi-engine-sherpa" }

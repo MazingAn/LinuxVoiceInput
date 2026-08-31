@@ -272,6 +272,7 @@ name = "lvi"
 version = "0.1.0"
 dependencies = [
  "lvi-core",
+ "lvi-engine-sherpa",
 ]
 
 [[package]]
@@ -279,6 +280,14 @@ name = "lvi-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "lvi-engine-sherpa"
+version = "0.1.0"
+dependencies = [
+ "lvi-core",
+ "sherpa-onnx",
 ]
 
 [[package]]

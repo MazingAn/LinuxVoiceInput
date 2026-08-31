@@ -1,0 +1,10 @@
+[package]
+name = "lvi-engine-sherpa"
+description = "AsrProvider 的 sherpa-onnx 进程内实现（L0 插件）：SenseVoice / Qwen3-ASR / silero VAD（ADR-001/002/009）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lvi-core = { path = "../lvi-core" }
+sherpa-onnx = "1.13"
