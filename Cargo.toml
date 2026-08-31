@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/lvi-core", "crates/lvi-platform-x11", "crates/lvi", "crates/lvi-spike", "crates/lvi-engine-sherpa", "crates/lvi-spike-gpu"]
+members = ["crates/lvi-core", "crates/lvi-platform-x11", "crates/lvi", "crates/lvi-spike", "crates/lvi-engine-sherpa"]
+# GPU 实验 crate 独立于 workspace（static/shared feature 不能统一），见 tools/lvi-spike-gpu
+exclude = ["tools/lvi-spike-gpu"]
 
 [workspace.package]
 version = "0.1.0"

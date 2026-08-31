@@ -237,6 +237,16 @@ fn coordinate(
     }
     let hint_final = ContextHint { hotwords, paragraph: None };
     let hint_plain = ContextHint::default();
+    let mut post_rules = lvi_core::post::default_rules();
+    let user_rules_path = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join(".config/linux-voice-input/post-rules.toml");
+    let user_rules = lvi_core::post::load_user_rules(&user_rules_path);
+    if !user_rules.is_empty() {
+        println!("用户后处理规则 {} 条（优先于默认口头标点）", user_rules.len());
+        let mut all = user_rules;
+        all.extend(post_rules);
+        post_rules = all;
+    }
 
     use global_hotkey::{GlobalHotKeyManager, GlobalHotKeyEvent, HotKeyState};
     let manager = GlobalHotKeyManager::new()
@@ -268,7 +278,8 @@ fn coordinate(
             recv(hk_rx) -> _ => {
                 handle_cmd(&mut machine, UiCmd::Toggle, &draft, &final_eng, &mut mic,
                     &audio_tx, &audio_rx, &mut vad, &mut session_audio, &mut seg_submitted,
-                    &mut seg_received, injector.as_mut(), &hint_final, &hint_plain, &state)?;
+                    &mut seg_received, injector.as_mut(), &hint_final, &hint_plain,
+                    &post_rules, &state)?;
             }
             recv(cmd_rx) -> msg => match msg {
                 Ok(cmd) => {
@@ -278,7 +289,8 @@ fn coordinate(
                     }
                     handle_cmd(&mut machine, cmd, &draft, &final_eng, &mut mic,
                         &audio_tx, &audio_rx, &mut vad, &mut session_audio, &mut seg_submitted,
-                        &mut seg_received, injector.as_mut(), &hint_final, &hint_plain, &state)?;
+                        &mut seg_received, injector.as_mut(), &hint_final, &hint_plain,
+                        &post_rules, &state)?;
                 }
                 Err(_) => {
                     let _ = mic.stop();
@@ -363,6 +375,7 @@ fn handle_cmd(
     mut injector: Option<&mut lvi_platform_x11::injector::TextInjectorX11>,
     hint_final: &ContextHint,
     hint_plain: &ContextHint,
+    post_rules: &[lvi_core::post::Rule],
     state: &Arc<Mutex<UiState>>,
 ) -> Result<(), String> {
     let input = match cmd {
@@ -417,6 +430,10 @@ fn handle_cmd(
                 // 终稿请求（全音频 + 热词）
                 let req_audio = std::mem::take(session_audio);
                 final_eng.submit(FINAL_ID, req_audio, hint_final);
+                {
+                    let mut u = state.lock().unwrap();
+                    u.hint = "清理与润色中…（去口头标点/润稿）".into();
+                }
                 {
                     let mut u = state.lock().unwrap();
                     u.phase = Phase::Optimizing;

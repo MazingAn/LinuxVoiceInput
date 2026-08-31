@@ -1,10 +1,13 @@
 [package]
 name = "lvi-spike-gpu"
 description = "GPU(CUDA) 路径验证：sherpa-onnx shared 库 + provider=cuda（第 0.5 步遗留）"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace]
+
 
 [dependencies]
-lvi-core = { path = "../lvi-core" }
+lvi-core = { path = "../../crates/lvi-core" }
 sherpa-onnx = { version = "1.13", default-features = false, features = ["shared"] }

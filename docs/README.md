@@ -12,7 +12,7 @@
 | **1 · 架构决策** | [adr/](adr/README.md)（ADR-001~012 + 索引） | 每条决策含背景/被否决备选/后果/验证方式；后续新决策按序号追加 |
 | **2 · 架构视图** | [architecture-01-components.png](architecture-01-components.png) · [02-runtime](architecture-02-runtime.png) · [03-hotzone](architecture-03-hotzone.png) · [04-x11-ports](architecture-04-x11-ports.png) | 4 页：组件视图 / 运行时视图 / 热区维护机制 / 信号源端口与 X11 适配器；PNG 内嵌 diagram XML（用 diagrams.net 打开 PNG 即可继续编辑）；随 ADR 变更重新导出 |
 | **3 · 落地前评审** | [architecture-review.md](architecture-review.md) | 11 维度终审 + 分级整改清单；P0 已全部闭环，P1/P2 在实施期消化 |
-| **4 · 实施** | 仓库 `crates/` + 各 crate 内文档 | 第 0 步 CPU spike 起，实施记录以代码注释、测试与 commit 为准，不再新增过程文档 |
+| **4 · 实施** | [research/](research/competitor-interaction.md)（竞品交互调研）+ 仓库 `crates/` | 实施期支撑材料；过程记录以代码注释、测试与 commit 为准，不再新增过程文档 |
 | **5 · 发布运维** | （预留）根目录 README 的"实施路线"小节跟踪进度 | 达到发布阶段再立发布说明（CHANGELOG） |
 
 ## 快速入口

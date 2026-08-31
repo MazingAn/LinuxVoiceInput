@@ -9,3 +9,4 @@ license.workspace = true
 # ADR-001 增补（终审 P0-2）：公共类型第一天起可序列化
 serde.workspace = true
 crossbeam-channel = "0.5"
+toml = "0.8"
