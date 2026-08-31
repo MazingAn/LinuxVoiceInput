@@ -1,0 +1,15 @@
+LinuxVoiceInput — NOTICE
+========================
+
+本项目代码以 Apache License 2.0 发布（见 LICENSE）。
+运行时下载/分发的模型权重适用各自独立许可，与代码许可互不覆盖：
+
+| 资产 | 用途 | 许可 | 商用注意 |
+|---|---|---|---|
+| SenseVoice-Small（FunAudioLLM） | CPU 实时识别兜底引擎 | FunASR 模型开源许可（ModelScope） | 允许商用，需遵守署名等条款；微调衍生权重可保持私有 |
+| Qwen3-ASR 0.6B/1.7B（Qwen） | 主识别引擎（context 注入） | Apache-2.0 | 无额外义务 |
+| bge-small-zh-v1.5（BAAI） | 热区/知识库嵌入 | Apache-2.0 | 无额外义务 |
+| silero-vad | 语音活动检测 | MIT | 无额外义务 |
+| sherpa-onnx 预编译库 | 推理运行时（Apache-2.0 项目） | 随其发布 | 无额外义务 |
+
+用户自配的 L2 识别端点（vLLM 等）所涉模型许可由用户自行遵守。

@@ -1,0 +1,9 @@
+[package]
+name = "lvi-platform-x11"
+description = "X11 平台适配器：ContextSource / HotkeySource / TextInjector / AudioInput / TrayFront 的 X11 实现（ADR-011）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lvi-core = { path = "../lvi-core" }

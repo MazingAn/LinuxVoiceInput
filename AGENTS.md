@@ -1,0 +1,1 @@
+/home/mazingan/AGENTS.md

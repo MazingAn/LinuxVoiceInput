@@ -1,0 +1,22 @@
+# Rust
+/target
+Cargo.lock.orig
+**/*.rs.bk
+
+# 模型资产不入库（ADR-007：运行时按清单下载）
+assets/
+*.onnx
+*.gguf
+*.bin
+
+# 本地知识库与运行时数据
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# 日志与评估输出
+*.log
+/eval/
+
+# 本地工具会话状态
+.zcode/

@@ -1,0 +1,584 @@
+<mxfile host="ZCode" modified="2026-08-31T00:00:00.000Z" agent="ZCode" version="24.0.0">
+  <diagram id="page1-components" name="组件视图">
+    <mxGraphModel dx="1400" dy="900" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1300" pageHeight="950" math="0" shadow="0">
+      <root>
+        <mxCell id="p1-0" />
+        <mxCell id="p1-1" parent="p1-0" />
+        <mxCell id="e1" value="X11 服务器&#10;（热键 · 焦点窗口 · 注入目标）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" vertex="1" parent="p1-1">
+          <mxGeometry x="560" y="0" width="240" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="GNOME Shell · DBus&#10;托盘宿主（需 AppIndicator 扩展）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;dashed=1;" vertex="1" parent="p1-1">
+          <mxGeometry x="840" y="0" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="音频设备&#10;（PipeWire / ALSA 桥）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" vertex="1" parent="p1-1">
+          <mxGeometry x="40" y="120" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" value="用户文件&#10;（config.toml · 热词表 · 文档目录）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" vertex="1" parent="p1-1">
+          <mxGeometry x="40" y="220" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" value="模型资产文件&#10;（assets/id/version 多版本）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" vertex="1" parent="p1-1">
+          <mxGeometry x="40" y="320" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" value="L2 ASR 端点&#10;（vLLM 等 OpenAI 兼容 · 可选）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;dashed=1;" vertex="1" parent="p1-1">
+          <mxGeometry x="40" y="640" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="c1" value="LinuxVoiceInput —— 单二进制（lvi-core 库 + 薄壳，ADR-001）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fcfcfc;strokeColor=#333333;dashed=1;verticalAlign=top;fontSize=14;fontStyle=1;spacingTop=4;" vertex="1" parent="p1-1">
+          <mxGeometry x="300" y="90" width="930" height="780" as="geometry" />
+        </mxCell>
+        <mxCell id="labA" value="壳层" style="text;html=1;fontSize=10;fontColor=#999999;fontStyle=2;" vertex="1" parent="p1-1">
+          <mxGeometry x="322" y="103" width="60" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="labC" value="管线层" style="text;html=1;fontSize=10;fontColor=#999999;fontStyle=2;" vertex="1" parent="p1-1">
+          <mxGeometry x="322" y="303" width="60" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="labD" value="识别层" style="text;html=1;fontSize=10;fontColor=#999999;fontStyle=2;" vertex="1" parent="p1-1">
+          <mxGeometry x="322" y="413" width="60" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="labE" value="上下文层（热区 · 分区，ADR-008/010）" style="text;html=1;fontSize=10;fontColor=#999999;fontStyle=2;" vertex="1" parent="p1-1">
+          <mxGeometry x="322" y="543" width="240" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="labF" value="资产层" style="text;html=1;fontSize=10;fontColor=#999999;fontStyle=2;" vertex="1" parent="p1-1">
+          <mxGeometry x="322" y="663" width="60" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="a1" value="GUI · eframe/egui 主线程&#10;悬浮状态窗 · 设置 · 历史 / 「改一下」" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="p1-1">
+          <mxGeometry x="320" y="125" width="280" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="a2" value="托盘 · ksni / zbus 线程&#10;DBus StatusNotifierItem · 无 GTK" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="p1-1">
+          <mxGeometry x="620" y="125" width="240" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="a3" value="CLI 壳（开发 / 调试）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;dashed=1;" vertex="1" parent="p1-1">
+          <mxGeometry x="880" y="125" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="b1" value="协调线程 —— 状态机：PTT / Toggle 双迁移表 · 接续队列（深度 1）· AppEvent 事件总线 · 唯一状态拥有者（ADR-004/005）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=12;fontStyle=1;" vertex="1" parent="p1-1">
+          <mxGeometry x="320" y="225" width="860" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="c2" value="X11 监听线程&#10;global-hotkey 热键&#10;x11rb 活动窗口 / App 信号" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="320" y="320" width="210" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="c3" value="实时音频线程（RT）&#10;cpal 回调 · 只写 SPSC 环形缓冲&#10;铁律：不分配 / 不加锁 / 无系统调用" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#b85450;fontSize=10;fontStyle=1" vertex="1" parent="p1-1">
+          <mxGeometry x="550" y="320" width="210" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="c4" value="pipeline 线程&#10;重采样 16kHz mono&#10;silero-VAD · 尾静音切段" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="780" y="320" width="210" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="c5" value="文本注入&#10;enigo · 剪贴板+粘贴通道&#10;回显剥离" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="1010" y="320" width="190" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="d1" value="AsrProvider 路由器&#10;降级链 · deadline&#10;健康熔断（ADR-009）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="320" y="430" width="200" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="d2" value="识别 Provider（三级等价 · ADR-001/002）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f3eefb;strokeColor=#9673a6;dashed=1;verticalAlign=top;fontSize=11;fontStyle=1;spacingTop=2;" vertex="1" parent="p1-1">
+          <mxGeometry x="540" y="415" width="660" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="d3" value="L0 · Qwen3-ASR&#10;sherpa-onnx · CUDA&#10;context 注入" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="550" y="440" width="190" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="d4" value="L0 · SenseVoice&#10;sherpa-onnx · CPU&#10;实时兜底" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="755" y="440" width="185" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="d5" value="L2 客户端（HTTP）&#10;OpenAI 兼容 · system message&#10;承载 context" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="955" y="440" width="235" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="d6" value="L1 sidecar 预留（UDS 协议暂缓定义，ADR-002）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#9673a6;dashed=1;fontSize=9;fontColor=#7a5fa0;" vertex="1" parent="p1-1">
+          <mxGeometry x="550" y="503" width="410" height="18" as="geometry" />
+        </mxCell>
+        <mxCell id="f1" value="L0 注入窗口&#10;全局 ~15% + App 域 ~25% + 题区 ~60%&#10;配额混合（ADR-010）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="320" y="560" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="f2" value="L1 热区缓存（分区叠加）&#10;时间衰减 × 频次 + 主题相关度&#10;活跃分区 LRU 上限 8" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="550" y="560" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="f3" value="L2 冷库&#10;sqlite-vec · fastembed bge-small-zh&#10;带 partition 列 · 文档 watch" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="780" y="560" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="f4" value="纠错回灌&#10;「改一下」→ 纠错对（带分区归属）&#10;重复出现才升权" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="p1-1">
+          <mxGeometry x="1010" y="560" width="190" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="g1" value="资产管理 —— 清单 · 校验和 · 懒加载 / 常驻策略 · 多版本回滚（ADR-007）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" vertex="1" parent="p1-1">
+          <mxGeometry x="320" y="675" width="860" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="h1" value="图例：&#10;蓝色实线 = 音频流　　灰色虚线 = 事件 / 控制流　　橙色 = 上下文注入（ContextHint / 信号）&#10;绿色 = 文本输出　　紫色 = 资产供给&#10;&#10;备注：GNOME 需 AppIndicator 扩展方显示托盘；除可选 L2 端点外全部本地零外联；平台相关件均经端口抽象（ADR-011）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#cccccc;fontSize=10;align=left;spacing=10;verticalAlign=middle;" vertex="1" parent="p1-1">
+          <mxGeometry x="320" y="740" width="860" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="ed1" value="音频" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1976d2;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="e3" target="c3">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="267" y="155" />
+              <mxPoint x="267" y="308" />
+              <mxPoint x="602" y="308" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ed2" value="SPSC" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1976d2;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="c3" target="c4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ed3" value="分段事件" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.66;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="c4" target="b1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ed4" value="热键事件" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.12;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="c2" target="b1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ed19" value="焦点 / App 信号（broadcast，ADR-011）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#ef6c00;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="c2" target="f2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="425" y="418" />
+              <mxPoint x="530" y="418" />
+              <mxPoint x="530" y="545" />
+              <mxPoint x="655" y="545" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ed5" value="用户操作" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.3;exitY=1;exitDx=0;exitDy=0;entryX=0.1;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="a1" target="b1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ed6" value="状态快照（watch）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.26;exitY=0;exitDx=0;exitDy=0;entryX=0.8;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="b1" target="a1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ed7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;startArrow=classic;startFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.49;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="a2" target="b1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ed8" value="识别命令 + deadline" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="b1" target="d1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="297" y="252" />
+              <mxPoint x="297" y="470" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ed9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="d1" target="d2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ed10" value="ContextHint" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#ef6c00;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.53;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="f1" target="d1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ed11" value="HTTP · OpenAI 兼容" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="d5" target="e6">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1072" y="535" />
+              <mxPoint x="140" y="535" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ed12" value="最终文本" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#2e7d32;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="b1" target="c5">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1212" y="252" />
+              <mxPoint x="1212" y="355" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ed13" value="注入焦点应用" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#2e7d32;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.3;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="c5" target="e1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1222" y="341" />
+              <mxPoint x="1222" y="75" />
+              <mxPoint x="680" y="75" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ed14" value="X11 事件" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="e1" target="c2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="283" y="30" />
+              <mxPoint x="283" y="355" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ed15" value="热词 / 文档索引" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="e4" target="f3">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="263" y="255" />
+              <mxPoint x="263" y="655" />
+              <mxPoint x="885" y="655" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ed16" value="模型文件" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#7b1fa2;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="e5" target="g1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="249" y="355" />
+              <mxPoint x="249" y="697" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ed17" value="资产供给" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#7b1fa2;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.26;exitY=0;exitDx=0;exitDy=0;entryX=0.005;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="g1" target="d2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ed18" value="DBus / SNI" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p1-1" source="e2" target="a2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="950" y="100" />
+              <mxPoint x="740" y="100" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page2-runtime" name="运行时视图">
+    <mxGraphModel dx="1400" dy="900" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="760" math="0" shadow="0">
+      <root>
+        <mxCell id="p2-0" />
+        <mxCell id="p2-1" parent="p2-0" />
+        <mxCell id="t0" value="运行时视图：线程与通道（ADR-003 / ADR-004 / ADR-011）" style="text;html=1;fontSize=16;fontStyle=1;align=left;" vertex="1" parent="p2-1">
+          <mxGeometry x="40" y="10" width="900" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="m1" value="协调线程&#10;唯一状态拥有者 · 状态机（PTT / Toggle 迁移表）&#10;接续队列（深度 1）· 错误与取消处理&#10;禁止：I/O · 推理调用（防阻塞）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="p2-1">
+          <mxGeometry x="460" y="300" width="360" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="l1" value="GUI 主线程（eframe/egui）&#10;渲染状态快照（只读）&#10;悬浮窗 · 设置 · 历史" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="p2-1">
+          <mxGeometry x="60" y="100" width="250" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="l2" value="ksni / zbus 线程&#10;DBus 会话独立运行&#10;托盘菜单 → 事件" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="p2-1">
+          <mxGeometry x="60" y="300" width="250" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="l3" value="X11 监听线程&#10;global-hotkey · x11rb&#10;焦点窗口 / App 信号" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="p2-1">
+          <mxGeometry x="60" y="500" width="250" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="r1" value="tokio 推理任务池&#10;provider 调用 · 遵守 deadline&#10;健康探活" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="p2-1">
+          <mxGeometry x="860" y="100" width="250" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="r2" value="索引线程&#10;文档 watch · fastembed 嵌入&#10;热区后台重排 · 分区切换（LRU）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="p2-1">
+          <mxGeometry x="860" y="300" width="250" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="r3" value="注入执行&#10;enigo · 剪贴板通道&#10;由协调线程命令触发" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="p2-1">
+          <mxGeometry x="860" y="500" width="250" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n1" value="实时音频回调（RT）&#10;cpal 回调 · 铁律：不分配 / 不加锁 / 无系统调用&#10;只写 SPSC 环形缓冲" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#b85450;fontSize=11;fontStyle=1" vertex="1" parent="p2-1">
+          <mxGeometry x="460" y="80" width="360" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="n2" value="pipeline 线程&#10;环形缓冲消费 · 重采样 · silero-VAD · 分段" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="p2-1">
+          <mxGeometry x="460" y="480" width="360" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="q1" value="SPSC 环形缓冲（无锁）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1976d2;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="n1" target="n2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="420" y="115" />
+              <mxPoint x="420" y="515" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="q2" value="分段事件" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.7;exitY=0;exitDx=0;exitDy=0;entryX=0.7;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="n2" target="m1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="q3" value="用户操作事件" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.15;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="l1" target="m1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="365" y="140" />
+              <mxPoint x="365" y="318" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="q4" value="状态快照（watch channel）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0;exitY=0.35;exitDx=0;exitDy=0;entryX=1;entryY=0.7;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="m1" target="l1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="390" y="342" />
+              <mxPoint x="390" y="156" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="q5" value="托盘事件 / 状态" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;startArrow=classic;startFill=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="l2" target="m1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="q6" value="热键事件" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.85;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="l3" target="m1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="410" y="540" />
+              <mxPoint x="410" y="402" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="q10" value="ContextSignal（broadcast · 分区切换）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#ef6c00;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="l3" target="r2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="330" y="540" />
+              <mxPoint x="330" y="455" />
+              <mxPoint x="830" y="455" />
+              <mxPoint x="830" y="340" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="q7" value="识别命令 + deadline / 结果事件" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;startArrow=classic;startFill=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.15;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="m1" target="r1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="840" y="318" />
+              <mxPoint x="840" y="140" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="q8" value="热区快照 / 重排结果" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;startArrow=classic;startFill=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.45;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="m1" target="r2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="q9" value="注入命令（最终文本）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#2e7d32;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.85;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p2-1" source="m1" target="r3">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="840" y="402" />
+              <mxPoint x="840" y="540" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="s1" value="汇合原则（ADR-004）：热键类事件经 crossbeam 通道汇入协调线程；GUI / 托盘只是快照观察者，不拥有状态。&#10;上下文信号（ADR-011）：焦点 / 标题变化走独立 broadcast 通道直喂热区分区管理器（索引线程），不进状态机。&#10;RT 铁律（ADR-003）：实时音频回调只写无锁 SPSC 环形缓冲；重采样 / VAD / 分段全部在消费侧线程。&#10;降级链（ADR-009）：Qwen3-ASR(CUDA) → Qwen3-ASR(L2 端点，若配置) → SenseVoice(CPU)。" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#cccccc;fontSize=10;align=left;spacing=12;" vertex="1" parent="p2-1">
+          <mxGeometry x="60" y="610" width="1060" height="90" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page3-hotzone" name="热区维护机制">
+    <mxGraphModel dx="1400" dy="900" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1300" pageHeight="950" math="0" shadow="0">
+      <root>
+        <mxCell id="p3-0" />
+        <mxCell id="p3-1" parent="p3-0" />
+        <mxCell id="p3t" value="热区维护机制（ADR-008 + ADR-010）：数据源 · 三层缓存 · 分区 · 读写路径" style="text;html=1;fontSize=16;fontStyle=1;align=left;" vertex="1" parent="p3-1">
+          <mxGeometry x="40" y="30" width="960" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="p3s4" value="静态热词表&#10;（hotwords.txt）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="40" y="80" width="190" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3s5" value="文档目录&#10;（fs watch 增量索引）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="240" y="80" width="190" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3s6" value="剪贴板（可选）&#10;默认关闭 · 隐私开关" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=10;dashed=1;" vertex="1" parent="p3-1">
+          <mxGeometry x="440" y="80" width="190" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3s1" value="焦点窗口信号&#10;X11 活动窗口 · App / 标题" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="660" y="80" width="190" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3s2" value="会话上文&#10;本轮已识别文本" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="860" y="80" width="190" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3s3" value="纠错回灌&#10;「改一下」→ 纠错对" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="1060" y="80" width="190" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3l2" value="L2 冷库（sqlite-vec · fastembed bge-small-zh）&#10;文档 chunk 向量索引 · 热词表 · 纠错对历史 · 拼音模糊匹配&#10;带 partition 列（global / app.* / title-hash）· 暴力扫描（千级足够）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="p3-1">
+          <mxGeometry x="40" y="200" width="600" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="p3topic" value="会话主题向量&#10;已识别文本嵌入的 EMA（指数滑动平均）&#10;余弦漂移检测 · 连续两次确认才触发重检索" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="p3-1">
+          <mxGeometry x="720" y="200" width="320" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="p3proj" value="项目上下文文件&#10;.lvi/hotwords.txt · context.md&#10;标题命中项目时并入题区配额" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="1080" y="200" width="200" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="p3l1" value="L1 热区缓存（内存 · 千级词条 · 分区叠加：全局区 + App 域 + 题区，活跃分区 LRU 上限 8）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff9e6;strokeColor=#d6b656;verticalAlign=top;fontSize=12;fontStyle=1;spacingTop=2;" vertex="1" parent="p3-1">
+          <mxGeometry x="40" y="360" width="1000" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p3score" value="综合分 = 时间衰减（半衰期可配）× 频次&#10;+ 主题相关度（与主题向量余弦）&#10;Redis 的 LFU-with-TTL + 语义维度" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="60" y="400" width="300" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3appf" value="焦点 App 信号过滤&#10;按当前应用 / 领域筛选词条&#10;（对话状态引导词表，arXiv:2303.17799）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="380" y="400" width="300" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3life" value="词条生命周期：&#10;新词 → 热词 → 衰减 → 淘汰&#10;跨区反复出现 → 晋升全局区" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="700" y="400" width="320" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3l0" value="L0 注入窗口（常驻 · token 硬上限，默认约 500）&#10;配额混合：全局 ~15% + App 域 ~25% + 题区 ~60%（低层不足自动让渡）&#10;组装为自然语言小段落（非裸词表，Seed-ASR 结论）· 模板：以下是可能出现的专有名词：…" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="p3-1">
+          <mxGeometry x="40" y="580" width="460" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="p3anti" value="防回显三件套（issue #186 对策）&#10;① 模板化措辞 ② 长度上限&#10;③ 输出端回显剥离（剥离事件计入指标）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="560" y="580" width="280" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="p3ab" value="A/B 内建&#10;同音频开 / 关上下文&#10;各识别一遍 → 本地评估日志&#10;（分区注入 vs 无分区为对照组之一）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;" vertex="1" parent="p3-1">
+          <mxGeometry x="870" y="580" width="170" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="p3bg" value="索引线程：热区后台重排 + 分区切换（标题防抖 2s · LRU 保温 · 低优先级，不占音频 / 识别路径）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="p3-1">
+          <mxGeometry x="40" y="710" width="700" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="p3asr" value="→ AsrProvider.transcribe&#10;（context = L0 段落）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="p3-1">
+          <mxGeometry x="780" y="710" width="260" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="p3note" value="关键时序（ADR-008 / 010）&#10;读路径（每次识别，目标延迟低于 5ms）：L0 常驻零检索 → 组装 ContextHint → 注入 provider 请求。&#10;写路径（识别完成后）：转写文本 → 主题向量 EMA 更新 → 漂移检测（连续两次确认）→ 必要时 L2 重检索 fill 进 L1 → 后台线程重排。&#10;分区：注入只读当前分区链（全局→App→题区），绝不跨链读取；标题归一化（数据驱动规则表）+ 稳定 2s 防抖后才切分区；无标题信号平台退化为主题向量软分区。&#10;升降级：L2 命中或重复纠错 → 进 L1；L1 高分 → 入 L0；衰减到期 → 出 L1；单次纠错不升权（防噪声）。" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#cccccc;fontSize=10;align=left;spacing=10;verticalAlign=middle;" vertex="1" parent="p3-1">
+          <mxGeometry x="40" y="790" width="1200" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3s4" target="p3l2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3s5" target="p3l2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.9;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3s6" target="p3l2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e4" value="EMA 更新" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.735;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3s2" target="p3topic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e5" value="重复纠错 → 升权" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.98;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3s3" target="p3l1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1155" y="330" />
+              <mxPoint x="1020" y="330" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p3e6" value="App 信号过滤" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#82b366;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.15;exitY=1;exitDx=0;exitDy=0;entryX=0.65;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3s1" target="p3l1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e7" value="主题相关度" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#ef6c00;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.84;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3topic" target="p3l1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e8" value="漂移确认 → 重检索" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3topic" target="p3l2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e9" value="检索 top-K → fill" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1976d2;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.3;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3l2" target="p3l1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e10" value="top-K 按分截断" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#ef6c00;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3l1" target="p3l0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e11" value="输出侧" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#b85450;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3l0" target="p3anti">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e12" value="ContextHint（自然语言段落 · 注入延迟低于 5ms）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#ef6c00;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3l0" target="p3asr">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="270" y="690" />
+              <mxPoint x="910" y="690" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p3e13" value="周期重排（低优先级）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.72;exitY=0;exitDx=0;exitDy=0;entryX=0.504;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3bg" target="p3l1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3e14" value="项目 .lvi/ 并入题区" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#ef6c00;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.2;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p3-1" source="p3proj" target="p3l0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1180" y="690" />
+              <mxPoint x="132" y="690" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page4-x11" name="信号源端口与X11适配器">
+    <mxGraphModel dx="1400" dy="900" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1300" pageHeight="880" math="0" shadow="0">
+      <root>
+        <mxCell id="p4-0" />
+        <mxCell id="p4-1" parent="p4-0" />
+        <mxCell id="p4t" value="上下文信号源端口与 X11 适配器（ADR-010 / ADR-011：核心定端口 + 策略，平台做机制）" style="text;html=1;fontSize=16;fontStyle=1;align=left;" vertex="1" parent="p4-1">
+          <mxGeometry x="40" y="20" width="1100" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="p4core" value="lvi-core —— 端口定义（trait）+ 策略层（平台无关）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fcfcfc;strokeColor=#333333;dashed=1;verticalAlign=top;fontSize=13;fontStyle=1;spacingTop=4;" vertex="1" parent="p4-1">
+          <mxGeometry x="40" y="60" width="1220" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="p4p1" value="ContextSource 端口&#10;subscribe() → ContextSignal&#10;descriptor() → 能力声明" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;fontStyle=1" vertex="1" parent="p4-1">
+          <mxGeometry x="60" y="95" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="p4p2" value="HotkeySource 端口&#10;subscribe() →&#10;HotkeyDown / HotkeyUp" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="300" y="95" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="p4p3" value="TextInjector 端口&#10;inject(text)&#10;→ 注入结果" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="540" y="95" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="p4p4" value="AudioInput 端口&#10;stream() →&#10;16kHz mono 音频流" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="780" y="95" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="p4p5" value="TrayFront 端口&#10;menu() / notify()&#10;→ 用户事件" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="1020" y="95" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="p4policy" value="策略（核心内 · 纯函数 · 单测覆盖）：标题归一化（数据驱动规则表 config.toml）· 切换防抖 2s · 分区键派生（ADR-010）· 能力降级（无标题 → App 域 + 主题向量软分区）· WindowToken 仅做不透明关联，从不解释" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#999999;fontSize=10;align=left;spacing=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="60" y="185" width="1180" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p4adp" value="lvi-platform-x11 —— 适配器（机制：监听系统事件并转译为语义事件，不含策略）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f7faf7;strokeColor=#82b366;dashed=1;verticalAlign=top;fontSize=13;fontStyle=1;spacingTop=4;" vertex="1" parent="p4-1">
+          <mxGeometry x="40" y="290" width="1220" height="380" as="geometry" />
+        </mxCell>
+        <mxCell id="p4x" value="X11 服务器（X server）&#10;&#10;· XGrabKey 全局热键注册&#10;· _NET_ACTIVE_WINDOW（root 属性）&#10;· WM_NAME / _NET_WM_NAME（标题）&#10;· WM_CLASS（应用名）&#10;· PropertyNotify 事件&#10;· XTest 伪输入&#10;· Selection（剪贴板）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacing=12;" vertex="1" parent="p4-1">
+          <mxGeometry x="60" y="330" width="200" height="300" as="geometry" />
+        </mxCell>
+        <mxCell id="p4a1" value="ContextSource 适配器（x11rb）&#10;订阅 root 的 PropertyNotify&#10;_NET_ACTIVE_WINDOW 变化 → 窗口 id&#10;读标题 UTF8_STRING · WM_CLASS → App 名&#10;标题读取节流（约 200ms 合并）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="300" y="330" width="300" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="p4a2" value="HotkeySource 适配器（global-hotkey）&#10;XGrabKey 抓键（如 Ctrl+Alt+Space）&#10;事件独占路由 · XKB keycode / keysym&#10;auto-repeat 防抖 → HotkeyDown / Up" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="300" y="460" width="300" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="p4a3" value="TextInjector 适配器（enigo）&#10;ASCII → XTest 伪输入&#10;中文 / 长文本 → 写剪贴板 + Ctrl+V&#10;+ 恢复原剪贴板（回显剥离后输出）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="630" y="330" width="280" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="p4a4" value="AudioInput 适配器（cpal）&#10;ALSA 后端经 pipewire-alsa 桥&#10;16kHz mono · 输出至 SPSC 环形缓冲" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="630" y="460" width="280" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="p4a5" value="TrayFront 适配器（ksni）&#10;DBus StatusNotifierItem&#10;zbus 独立线程 · 无 GTK&#10;需 AppIndicator 扩展" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="p4-1">
+          <mxGeometry x="940" y="330" width="280" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="p4route" value="事件分流（ADR-011）&#10;ContextSignal → broadcast：&#10;① 热区分区管理器（索引线程）&#10;② 协调线程（仅热键类进状态机）&#10;不占用 AppEvent 总线" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;align=left;spacing=8;" vertex="1" parent="p4-1">
+          <mxGeometry x="940" y="460" width="280" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="p4note" value="时序：焦点 / 标题变化由窗口管理器写入 _NET_ACTIVE_WINDOW 触发 PropertyNotify（事件驱动，非轮询）；适配器侧标题读取节流（约 200ms 合并），防抖 / 归一化 / 分区键派生在核心策略层（纯函数）。&#10;能力降级：平台无标题信号（如 Wayland）→ descriptor() 声明 → 退化为 App 域分区 + 主题向量软分区（ADR-010）。&#10;边界条件：① 热键被其他程序 XGrabKey 占用 → 启动检测并提示换键；② grab 期间该组合键不送达原焦点应用（X11 语义，属预期）；③ 全屏 / 独占模式热键可能失效，README 声明；④ 本适配器仅 X11——Wayland / macOS / Windows / 浏览器扩展另立适配器 crate，核心零改动。" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#cccccc;fontSize=10;align=left;spacing=12;" vertex="1" parent="p4-1">
+          <mxGeometry x="40" y="700" width="1220" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="p4e1" value="实现" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p4-1" source="p4p1" target="p4a1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="170" y="275" />
+              <mxPoint x="450" y="275" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p4e2" value="实现" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p4-1" source="p4p2" target="p4a2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="410" y="282" />
+              <mxPoint x="290" y="282" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p4e3" value="实现" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p4-1" source="p4p3" target="p4a3">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="650" y="310" />
+              <mxPoint x="770" y="310" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p4e4" value="实现" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.7;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p4-1" source="p4p4" target="p4a4">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="934" y="505" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p4e5" value="实现" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="p4-1" source="p4p5" target="p4a5">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1130" y="310" />
+              <mxPoint x="1080" y="310" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p4e6" value="PropertyNotify · _NET_ACTIVE_WINDOW" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p4-1" source="p4x" target="p4a1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="405" />
+              <mxPoint x="280" y="385" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p4e7" value="XGrabKey" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p4-1" source="p4x" target="p4a2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="480" />
+              <mxPoint x="280" y="505" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p4e8" value="XTest 伪输入 · Selection 剪贴板（输出方向）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#2e7d32;strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="p4-1" source="p4a3" target="p4x">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="610" y="385" />
+              <mxPoint x="610" y="655" />
+              <mxPoint x="160" y="655" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p4e9" value="ContextSignal → broadcast 分流" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#ef6c00;dashed=1;fontSize=9;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="p4-1" source="p4a1" target="p4route">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="615" y="385" />
+              <mxPoint x="615" y="450" />
+              <mxPoint x="925" y="450" />
+              <mxPoint x="925" y="505" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

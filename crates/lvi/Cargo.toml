@@ -1,0 +1,13 @@
+[package]
+name = "lvi"
+description = "LinuxVoiceInput 应用壳：组装 core 与平台适配器，持有 GUI/托盘/事件循环"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lvi"
+path = "src/main.rs"
+
+[dependencies]
+lvi-core = { path = "../lvi-core" }

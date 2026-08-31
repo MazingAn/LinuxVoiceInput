@@ -1,0 +1,10 @@
+[package]
+name = "lvi-core"
+description = "LinuxVoiceInput 核心库：端口定义、策略层、热区、状态机（ADR-001）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# ADR-001 增补（终审 P0-2）：公共类型第一天起可序列化
+serde.workspace = true

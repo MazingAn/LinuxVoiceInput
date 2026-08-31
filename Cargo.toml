@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/lvi-core", "crates/lvi-platform-x11", "crates/lvi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# 依赖集中声明。引入新依赖须有 ADR 或终审清单依据；Cargo.lock 入库锁版本（终审 P1）。
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+lto = "thin"
