@@ -9,7 +9,15 @@ Linux 下现代化的本地语音听写工具（Rust）。全局热键说话、�
 
 - **第 0 步（spike，CPU 先行）✅ 已完成（2026-08-31）**：SenseVoice int8 纯 CPU 实测通过——模型加载 0.51s，5.59s 音频识别 0.099s（RTF 0.099），标点/ITN 正常；`crates/lvi-spike` 为验证代码
 - **第 0.5 步（Qwen3-ASR 实测）✅ CPU 部分完成（2026-08-31）**：Qwen3-ASR 0.6B int8 纯 CPU 实测通过——加载 1.9s，RTF 0.15~0.20，绕口令/粤语/中英混合质量显著优于 SenseVoice；**hotwords 词表通道实测生效**（Rust 绑定有 `hotwords` 字段、无自然语言 context 字段 → L0 双模式输出，见 ADR-002 增补）；GPU/CUDA 接线延至一期（构建已验证可行，剩 Rust 侧动态库接线与运行时依赖）
-- **一期（一步到位，含伪流式主路径）**：core 骨架 + 流式草稿/回车提交/整体优化（ADR-012 伪流式）+ 热键/悬浮窗/托盘三态 + 热区 L1 + 静态热词表 + 预热/冒烟预检
+- **一期（进行中）**：
+  - 增量1 ✅ headless 伪流式管线（`lvi dictate`，见提交 aa668df）
+  - 增量2 ✅ `lvi live` 可上手测试模式：全局热键（Ctrl+Alt+Space，Toggle）+ 草稿实时注入 + 回车提交整体优化替换。**麦克风采集走 cpal 库路线（ADR-003/011）**，构建前需一次系统依赖：
+    ```
+    sudo apt install -y libasound2-dev pkg-config
+    cargo build --release --features mic
+    ./target/release/lvi live
+    ```
+  - 待做：热区 L1、悬浮窗/托盘三态、VAD 长语音调参
 - **二期**：L2 冷库 + fastembed + 分区 + `.lvi/` 项目上下文 + A/B 评估；真流式（Qwen3-ASR streaming）
 
 ## 环境要求（当前设计目标机）

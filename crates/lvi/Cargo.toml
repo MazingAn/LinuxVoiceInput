@@ -12,3 +12,10 @@ path = "src/main.rs"
 [dependencies]
 lvi-core = { path = "../lvi-core" }
 lvi-engine-sherpa = { path = "../lvi-engine-sherpa" }
+lvi-platform-x11 = { path = "../lvi-platform-x11" }
+crossbeam-channel = "0.5"
+global-hotkey = "0.7"
+
+[features]
+# 麦克风库采集（cpal）。先装系统依赖：sudo apt install -y libasound2-dev pkg-config
+mic = ["lvi-platform-x11/mic"]

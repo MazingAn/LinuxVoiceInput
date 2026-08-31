@@ -7,3 +7,17 @@ license.workspace = true
 
 [dependencies]
 lvi-core = { path = "../lvi-core" }
+enigo = { version = "0.5", default-features = false, features = ["x11rb"] }
+
+# 麦克风采集（cpal 库路线，ADR-003/011）。需要 libasound2-dev + pkg-config：
+#   sudo apt install -y libasound2-dev pkg-config
+# 构建解锁：cargo build --features mic
+[dependencies.cpal]
+version = "0.15"
+optional = true
+[dependencies.rtrb]
+version = "0.3"
+optional = true
+
+[features]
+mic = ["dep:cpal", "dep:rtrb"]

@@ -11,13 +11,36 @@ use lvi_engine_sherpa::{read_wav_16k, Qwen3Provider, SenseVoiceProvider, SpeechS
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod live;
+
 fn main() {
     let mut it = std::env::args().skip(1);
     match it.next().as_deref() {
+        Some("live") => {
+            let mut engine = "qwen3".to_string();
+            let mut inject = true;
+            let mut rest: Vec<String> = Vec::new();
+            let mut a = it;
+            while let Some(x) = a.next() {
+                match x.as_str() {
+                    "--engine" => engine = a.next().unwrap_or_else(|| engine.clone()),
+                    "--no-inject" => inject = false,
+                    other => rest.push(other.to_string()),
+                }
+            }
+            if !rest.is_empty() {
+                eprintln!("live: 未知参数 {rest:?}");
+                std::process::exit(2);
+            }
+            if let Err(e) = live::run(&engine, inject) {
+                eprintln!("live: {e}");
+                std::process::exit(1);
+            }
+        }
         Some("dictate") => dictate(it.collect()),
         other => {
             println!(
-                "lvi {} — 用法:\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
+                "lvi {} — 用法:\n  lvi live [--engine qwen3|sensevoice] [--no-inject]\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
                 env!("CARGO_PKG_VERSION")
             );
             if other.is_some() {

@@ -1,0 +1,116 @@
+//! AudioInput 端口与音频基础设施（ADR-003 / ADR-011）。
+//!
+//! - 实时铁律（ADR-003）：cpal 回调线程只做「写无锁 SPSC 环形缓冲」，
+//!   不分配 / 不加锁 / 无系统调用；重采样、混音、VAD 全部在消费线程。
+//! - 环形缓冲溢出策略：丢弃最新样本并计数（听写场景新语音优先），
+//!   溢出计数对外可观测。
+//! - 共享工具：[`resample_to_16k`] 线性重采样（引擎与采集适配共用）。
+
+use serde::{Deserialize, Serialize};
+use crossbeam_channel::Sender;
+use std::sync::Arc;
+
+pub const TARGET_SR: u32 = 16_000;
+
+#[derive(Debug)]
+pub enum AudioError {
+    /// 设备不可用（缺失、被独占、参数不支持）。
+    DeviceUnavailable(String),
+    /// 流运行中错误。
+    StreamError(String),
+}
+
+impl core::fmt::Display for AudioError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            AudioError::DeviceUnavailable(s) => write!(f, "音频设备不可用: {s}"),
+            AudioError::StreamError(s) => write!(f, "音频流错误: {s}"),
+        }
+    }
+}
+
+/// 采集溢出计数（ADR-003：可观测性要求）。
+#[derive(Debug, Default)]
+pub struct OverflowCounter(pub Arc<std::sync::atomic::AtomicU64>);
+
+impl OverflowCounter {
+    pub fn new() -> Self {
+        Self(Arc::new(std::sync::atomic::AtomicU64::new(0)))
+    }
+    pub fn bump(&self) {
+        self.0
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn get(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// AudioInput 端口（ADR-011）：平台适配实现。
+/// 实现方保证：回调线程只写 SPSC 环形缓冲；转换后的 16kHz mono 分块经
+/// `tx` 交付（每块约 1024 样本）。`stop` 后 `tx` 关闭。
+pub trait AudioInput {
+    fn start(&mut self, tx: Sender<Vec<f32>>) -> Result<(), AudioError>;
+    fn stop(&mut self) -> Result<(), AudioError>;
+    fn overflow(&self) -> u64;
+}
+
+/// 任意采样率/声道到 16kHz mono 的线性转换（消费线程专用，禁入 RT 线程）。
+pub fn to_target_mono(samples: &[f32], channels: u16, sr: u32) -> Vec<f32> {
+    let mono: Vec<f32> = if channels <= 1 {
+        samples.to_vec()
+    } else {
+        let ch = channels as usize;
+        samples
+            .chunks_exact(ch)
+            .map(|frame| frame.iter().sum::<f32>() / ch as f32)
+            .collect()
+    };
+    resample_to_16k(&mono, sr)
+}
+
+/// 线性插值重采样到 16kHz。
+pub fn resample_to_16k(samples: &[f32], sr: u32) -> Vec<f32> {
+    if sr == TARGET_SR || samples.is_empty() {
+        return samples.to_vec();
+    }
+    let ratio = f64::from(TARGET_SR) / f64::from(sr);
+    let out_len = ((samples.len() as f64) * ratio).round() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let src = i as f64 / ratio;
+        let i0 = (src.floor() as usize).min(samples.len() - 1);
+        let i1 = (i0 + 1).min(samples.len() - 1);
+        let frac = (src - i0 as f64) as f32;
+        out.push(samples[i0] * (1.0 - frac) + samples[i1] * frac);
+    }
+    out
+}
+
+/// 采集配置标识（清单/日志用）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioDeviceInfo {
+    pub name: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 混音降采样_立体声到单声道16k() {
+        // 8kHz 立体声 2 帧 → 16kHz 单声道 4 样本
+        let s = vec![0.0, 1.0, 0.5, 0.5];
+        let out = to_target_mono(&s, 2, 8_000);
+        assert_eq!(out.len(), 4);
+        assert!((out[0] - 0.5).abs() < 1e-6); // 帧均值
+    }
+
+    #[test]
+    fn 重采样_16k直通() {
+        let s = vec![0.1, 0.2];
+        assert_eq!(resample_to_16k(&s, 16_000).len(), 2);
+    }
+}

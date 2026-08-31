@@ -195,22 +195,9 @@ pub fn read_wav_16k(path: &Path) -> Result<Vec<f32>, AsrError> {
     Ok(resample_to_16k(wave.samples(), wave.sample_rate() as u32))
 }
 
-/// 线性插值重采样（够用于 VAD/听写；生产级重采样器随音频层引入）。
+/// 线性重采样（实现收敛到 lvi-core::audio，此处兼容保留）。
 pub fn resample_to_16k(samples: &[f32], sr: u32) -> Vec<f32> {
-    if sr == TARGET_SR || samples.is_empty() {
-        return samples.to_vec();
-    }
-    let ratio = f64::from(TARGET_SR) / f64::from(sr);
-    let out_len = ((samples.len() as f64) * ratio).round() as usize;
-    let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let src = i as f64 / ratio;
-        let i0 = (src.floor() as usize).min(samples.len() - 1);
-        let i1 = (i0 + 1).min(samples.len() - 1);
-        let frac = (src - i0 as f64) as f32;
-        out.push(samples[i0] * (1.0 - frac) + samples[i1] * frac);
-    }
-    out
+    lvi_core::audio::resample_to_16k(samples, sr)
 }
 
 /// silero VAD 语音分段器（ADR-012 伪流式分段）。`push` 接受任意长度样本，

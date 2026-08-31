@@ -11,6 +11,7 @@
 //! - [`asset`]：模型资产管理（ADR-007）
 
 pub mod asr;
+pub mod audio;
 pub mod asset;
 pub mod context;
 pub mod hotzone;
