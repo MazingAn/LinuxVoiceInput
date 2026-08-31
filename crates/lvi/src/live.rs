@@ -47,7 +47,6 @@ pub struct UiState {
 pub enum UiCmd {
     Toggle,
     Cancel,
-    Exit,
 }
 
 // ---------------------------------------------------------------------------
@@ -55,7 +54,6 @@ pub enum UiCmd {
 // ---------------------------------------------------------------------------
 
 struct AsyncEngine {
-    tag: &'static str,
     req_tx: crossbeam_channel::Sender<(u64, Vec<f32>, ContextHint)>,
     res_rx: crossbeam_channel::Receiver<(u64, String, Duration)>,
 }
@@ -100,17 +98,13 @@ impl AsyncEngine {
         ready_rx
             .recv_timeout(Duration::from_secs(15))
             .map_err(|_| format!("engine-{tag} 加载超时"))??;
-        Ok(Self { tag, req_tx, res_rx })
+        Ok(Self { req_tx, res_rx })
     }
 
     fn submit(&self, id: u64, samples: Vec<f32>, hint: &ContextHint) {
         let _ = self.req_tx.send((id, samples, hint.clone()));
     }
 
-    /// 非阻塞收割一个已完成结果。
-    fn try_recv(&self) -> Option<(u64, String, Duration)> {
-        self.res_rx.try_recv().ok()
-    }
 }
 
 fn build_draft() -> Result<Box<dyn AsrProvider>, String> {
@@ -283,19 +277,14 @@ fn coordinate(
             recv(hk_rx) -> _ => {
                 handle_cmd(&mut machine, UiCmd::Toggle, &draft, &final_eng, &mut mic,
                     &audio_tx, &audio_rx, &mut vad, &mut session_audio, &mut seg_submitted,
-                    &mut seg_received, injector.as_mut(), &hint_final, &hint_plain,
-                    &post_rules, &state)?;
+                    &mut seg_received, injector.as_mut(), &hint_final, &hint_plain, &state)?;
             }
             recv(cmd_rx) -> msg => match msg {
                 Ok(cmd) => {
-                    if let UiCmd::Exit = cmd {
-                        let _ = mic.stop();
-                        return Ok(());
-                    }
                     handle_cmd(&mut machine, cmd, &draft, &final_eng, &mut mic,
                         &audio_tx, &audio_rx, &mut vad, &mut session_audio, &mut seg_submitted,
                         &mut seg_received, injector.as_mut(), &hint_final, &hint_plain,
-                        &post_rules, &state)?;
+                        &state)?;
                 }
                 Err(_) => {
                     let _ = mic.stop();
@@ -332,6 +321,8 @@ fn coordinate(
             recv(final_eng.res_rx) -> msg => {
                 if let Ok((id, text, elapsed)) = msg {
                     if id == FINAL_ID {
+                        // 口头标点/指令后处理（竞品调研：中文听写标配）
+                        let text = lvi_core::post::apply(&text, &post_rules);
                         let draft_text = current_draft(&machine);
                         // 防幻觉护栏（Seed-ASR"上下文只加偏置"原则的落地）：
                         // 终稿异常缩短（< 草稿一半）是 LLM 解码幻觉的典型特征，
@@ -380,13 +371,11 @@ fn handle_cmd(
     mut injector: Option<&mut lvi_platform_x11::injector::TextInjectorX11>,
     hint_final: &ContextHint,
     hint_plain: &ContextHint,
-    post_rules: &[lvi_core::post::Rule],
     state: &Arc<Mutex<UiState>>,
 ) -> Result<(), String> {
     let input = match cmd {
         UiCmd::Toggle => InputEvent::HotkeyDown,
         UiCmd::Cancel => InputEvent::Cancel,
-        UiCmd::Exit => return Ok(()),
     };
     for c in machine.step(input) {
         match c {

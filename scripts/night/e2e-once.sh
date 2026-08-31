@@ -12,7 +12,7 @@ LOG=/tmp/lvi-night-$ROUND.log
 REF="开放时间早上9点至下午5点"   # zh.wav 参考文本（去标点）
 
 cd "$REPO"
-./target/release/lvi live --no-inject --engine "$ENGINE" > "$LOG" 2>&1 &
+./target/release/lvi live --no-inject --no-gui --engine "$ENGINE" > "$LOG" 2>&1 &
 APP=$!
 sleep 5
 
