@@ -30,3 +30,12 @@ L1（UDS sidecar）协议**暂缓定义**：等出现真实的 sidecar 需求再
 
 - 集成测试：对本机 vLLM 起的 Qwen3-ASR，用纯 HTTP 客户端完成带 context 的识别；
 - 契约测试：探测逻辑能正确识别"端点不支持 context"并降级到两阶段策略。
+
+## 增补（2026-08-31，第 0.5 步 spike：嵌入式 context 通道的实测边界）
+
+源码级确认（sherpa-onnx 1.13.6 Rust 绑定 `OfflineQwen3ASRModelConfig`）：嵌入式 Qwen3-ASR 有 **`hotwords: Option<String>` 词表偏置通道**（已实测生效），但**无自然语言 context/system 通道**。因此 L0 注入窗口按引擎能力双模式输出：
+
+- **词表模式**（嵌入式引擎）：L0 的词条以热词列表传入 `hotwords`；
+- **自然语言段落模式**（L2 端点，Qwen3-ASR 官方 context 能力完整发挥）：经 system message 注入。
+
+ADR-008 的"自然语言段落优于词表"结论仅在 L2 模式下完全兑现；嵌入式主路径在词表模式运行，两者共用同一 L0 词条集合。
