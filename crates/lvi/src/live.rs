@@ -315,19 +315,29 @@ fn coordinate(
             recv(final_eng.res_rx) -> msg => {
                 if let Ok((id, text, elapsed)) = msg {
                     if id == FINAL_ID {
-                        println!("终稿（{elapsed:?}）：{text}");
                         let draft_text = current_draft(&machine);
-                        for c in machine.step(InputEvent::FinalText { text: text.clone() }) {
+                        // 防幻觉护栏（Seed-ASR"上下文只加偏置"原则的落地）：
+                        // 终稿异常缩短（< 草稿一半）是 LLM 解码幻觉的典型特征，
+                        // 此时回退采用草稿——宁要粗糙的真话，不要漂亮的胡说。
+                        let final_text =
+                            if !draft_text.is_empty() && text.chars().count() * 2 < draft_text.chars().count() {
+                                println!("⚠ 终稿异常缩短（{text:?}），回退采用草稿");
+                                draft_text.clone()
+                            } else {
+                                text.clone()
+                            };
+                        println!("终稿（{elapsed:?}）：{final_text}");
+                        for c in machine.step(InputEvent::FinalText { text: final_text.clone() }) {
                             if let Command::ReplaceDraft { .. } = c {
                                 if let Some(inj) = injector.as_mut() {
-                                    inj.replace_draft(&draft_text, &text)?;
+                                    inj.replace_draft(&draft_text, &final_text)?;
                                 }
                                 let mut u = state.lock().unwrap();
                                 u.phase = Phase::Idle;
-                                u.draft = text.clone();
-                                u.hint = format!("✓ 上屏（编辑距离 {}）", edit_distance(&draft_text, &text));
+                                u.draft = final_text.clone();
+                                u.hint = format!("✓ 上屏（编辑距离 {}）", edit_distance(&draft_text, &final_text));
                                 u.started_at = None;
-                                println!("✓ 已替换上屏（编辑距离 {}）", edit_distance(&draft_text, &text));
+                                println!("✓ 已替换上屏");
                             }
                         }
                     }

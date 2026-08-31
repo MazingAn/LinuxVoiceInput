@@ -11,6 +11,7 @@
 //! - ContextSource / HotkeySource / TrayFront 随一期增量落位。
 
 pub mod cursor;
+pub mod wm;
 pub mod injector;
 
 #[cfg(feature = "mic")]
