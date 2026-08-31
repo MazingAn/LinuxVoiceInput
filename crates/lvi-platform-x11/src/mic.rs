@@ -12,7 +12,7 @@
 use lvi_core::audio::{to_target_mono, AudioError, AudioInput, OverflowCounter};
 use rtrb::RingBuffer;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
+use crossbeam_channel::Sender;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -149,7 +149,7 @@ fn run_stream(
     let mut native: Vec<f32> = Vec::with_capacity(NATIVE_CHUNK * 2);
     while !stop.load(Ordering::SeqCst) {
         let mut popped = false;
-        while let Some(s) = consumer.pop() {
+        while let Ok(s) = consumer.pop() {
             popped = true;
             native.push(s);
             if native.len() >= NATIVE_CHUNK {

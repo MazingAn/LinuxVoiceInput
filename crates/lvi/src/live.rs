@@ -179,6 +179,33 @@ fn current_draft(machine: &SessionMachine) -> String {
     }
 }
 
+/// 3 秒采集诊断：验证麦克风→SPSC→转换→交付全链路（ADR-003）。
+pub fn mic_test() -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    let mut mic = make_mic()?;
+    let (tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(256);
+    mic.start(tx).map_err(|e| format!("{e}"))?;
+    println!("采集 3 秒，请对着麦克风说话…");
+    let (mut chunks, mut samples, mut peak) = (0u32, 0usize, 0f32);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if let Ok(chunk) = rx.recv_timeout(Duration::from_millis(200)) {
+            chunks += 1;
+            samples += chunk.len();
+            peak = peak.max(chunk.iter().fold(0f32, |m, &x| m.max(x.abs())));
+        }
+    }
+    let ov = mic.overflow();
+    mic.stop().map_err(|e| format!("{e}"))?;
+    println!("链路结果：分块 {chunks}，样本 {samples}（16kHz mono），峰值 {peak:.3}，溢出 {ov}");
+    if peak < 0.01 {
+        println!("⚠ 几乎无信号：请检查麦克风选择/音量（pactl set-source-mute @DEFAULT_SOURCE@ 0）");
+    } else {
+        println!("✓ 采集链路正常");
+    }
+    Ok(())
+}
+
 #[cfg(feature = "mic")]
 fn make_mic() -> Result<Box<dyn lvi_core::audio::AudioInput>, String> {
     let mic = lvi_platform_x11::mic::MicInput::new().map_err(|e| format!("{e}"))?;

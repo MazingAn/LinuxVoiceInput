@@ -37,10 +37,16 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        Some("mic-test") => {
+            if let Err(e) = live::mic_test() {
+                eprintln!("mic-test: {e}");
+                std::process::exit(1);
+            }
+        }
         Some("dictate") => dictate(it.collect()),
         other => {
             println!(
-                "lvi {} — 用法:\n  lvi live [--engine qwen3|sensevoice] [--no-inject]\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
+                "lvi {} — 用法:\n  lvi live [--engine qwen3|sensevoice] [--no-inject]\n  lvi mic-test\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
                 env!("CARGO_PKG_VERSION")
             );
             if other.is_some() {
