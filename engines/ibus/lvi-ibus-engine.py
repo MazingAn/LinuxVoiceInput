@@ -12,11 +12,12 @@ import gi
 import json
 import logging
 import os
+import re
 import socket
 import threading
 
 gi.require_version("IBus", "1.0")
-from gi.repository import IBus, GLib, Gio  # noqa: E402
+from gi.repository import IBus, GLib  # noqa: E402
 
 LOG_PATH = "/tmp/lvi-ibus-engine.log"
 SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "lvi-input.sock")
@@ -27,16 +28,13 @@ log = logging.getLogger("lvi")
 
 
 class LVIClient:
-    """daemon UDS 客户端：事件→回调（GLib 主循环派发），命令→daemon。"""
+    """daemon UDS 客户端：事件→GLib 主循环派发。"""
 
-    def __init__(self, on_partial, on_final, on_state):
-        self.on_partial = on_partial
-        self.on_final = on_final
-        self.on_state = on_state
+    def __init__(self, dispatch):
+        self.dispatch = dispatch
         self.sock = None
-        self.wlock = threading.Lock()
 
-    def connect(self):
+    def connect_daemon(self):
         try:
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.connect(SOCK)
@@ -54,77 +52,61 @@ class LVIClient:
             try:
                 data = self.sock.recv(4096)
                 if not data:
-                    log.warning("daemon 连接断开，3 秒后重连")
-                    self.sock = None
-                    import time
-                    time.sleep(3)
-                    self.connect()
+                    log.warning("daemon 断开")
                     return
                 buf += data
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
-                    if not line.strip():
-                        continue
-                    ev = json.loads(line)
-                    GLib.idle_add(self._dispatch, ev)
+                    if line.strip():
+                        try:
+                            ev = json.loads(line)
+                        except json.JSONDecodeError:
+                            log.warning("坏事件行: %r", line)
+                            continue
+                        GLib.idle_add(self.dispatch, ev)
             except Exception as e:  # noqa: BLE001
                 log.exception("读事件异常: %s", e)
                 return
 
+
+class Engine(IBus.Engine):
+    """语音输入引擎：enabled 期间持续会话。"""
+
+    def __init__(self, bus, obj_path, engine_name):
+        if hasattr(IBus.Engine.props, "has_focus_id"):
+            super().__init__(connection=bus.get_connection(),
+                             object_path=obj_path,
+                             has_focus_id=True)
+            log.info("ibus 支持焦点 id")
+        else:
+            super().__init__(connection=bus.get_connection(),
+                             object_path=obj_path)
+        self.engine_name = engine_name
+        self.client = LVIClient(self._dispatch)
+        self.client.connect_daemon()
+
     def _dispatch(self, ev):
         t, text = ev.get("type"), ev.get("text", "")
         if t == "partial":
-            self.on_partial(text)
+            self.preedit = text
+            self.update_preedit_text(IBus.Text.new_from_string(text),
+                                     len(text), True)
         elif t == "final":
-            self.on_final(text)
+            self.commit_text(IBus.Text.new_from_string(text))
+            self.preedit = ""
+            self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
+            log.info("已 commit: %s", text)
         elif t == "state":
-            self.on_state(text)
+            log.info("daemon state: %s", text)
         return False
 
-    def send(self, cmd: str):
-        if self.sock:
-            with self.wlock:
-                try:
-                    self.sock.sendall(json.dumps({"cmd": cmd}).encode())
-                except Exception as e:  # noqa: BLE001
-                    log.warning("发送命令失败: %s", e)
-
-
-class Engine(IBus.EngineBase):
-    """语音输入引擎：enabled 期间持续会话。"""
-
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.client = LVIClient(self._on_partial, self._on_final, self._on_state)
-        self.enabled = False
-        self.preedit = ""
-
-    def _on_partial(self, text):
-        self.preedit = text
-        self.update_preedit_text(IBus.Text.new_from_string(text),
-                                 len(text), True)
-
-    def _on_final(self, text):
-        self.commit_text(IBus.Text.new_from_string(text))
-        self.preedit = ""
-        self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
-
-    def _on_state(self, state):
-        log.info("daemon state: %s", state)
-
-    # ---- IBus 生命周期 ----
     def do_enable(self):
-        self.enabled = True
         log.info("引擎启用")
-        if not self.client.connect():
-            # daemon 未起：稍后重试由用户重新切换输入源触发
-            log.error("lvi daemon 未运行（lvi daemon）")
-        self.client.send("start")
+        if not self.client.sock:
+            self.client.connect_daemon()
 
     def do_disable(self):
-        self.enabled = False
         log.info("引擎停用")
-        self.client.send("stop")
         self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
 
     def do_focus_in(self):
@@ -132,25 +114,33 @@ class Engine(IBus.EngineBase):
 
     def do_focus_out(self):
         log.debug("focus out")
-        # 焦点切走不结束会话：回来继续输入（daemon 侧静默自动出终稿）
+
+
+class Factory(IBus.Factory):
+    def __init__(self, bus):
+        super().__init__(connection=bus.get_connection(),
+                         object_path=IBus.PATH_FACTORY)
+        self.bus = bus
+        self.count = 0
+
+    def do_create_engine(self, engine_name):
+        self.count += 1
+        obj_path = f"/org/lvi/Input/Engine/{self.count}"
+        log.info("创建引擎 %s @ %s", engine_name, obj_path)
+        return Engine(self.bus, obj_path, engine_name)
 
 
 class IMApp:
-    """IBus 组件入口：实现 org.freedesktop.IBus.EngineFactory。"""
-
-    def __init__(self):
+    def __init__(self, exec_by_ibus: bool):
         self.mainloop = GLib.MainLoop()
         self.bus = IBus.Bus()
         if not self.bus.is_connected():
             log.error("无法连接 ibus-daemon")
             raise SystemExit(1)
-        self.factory = IBus.Factory.new(self.bus.get_connection())
-        self.factory.connect("create-engine", self._create_engine)
-        self.bus.request_name("org.freedesktop.IBus.lvi")
-
-    def _create_engine(self, factory, engine_name):
-        log.info("创建引擎: %s", engine_name)
-        return Engine(engine_name)
+        self.bus.connect("disconnected", lambda _b: self.mainloop.quit())
+        self.factory = Factory(self.bus)
+        if exec_by_ibus:
+            self.bus.request_name("org.lvi.IBus", 0)
 
     def run(self):
         self.mainloop.run()
@@ -158,4 +148,4 @@ class IMApp:
 
 if __name__ == "__main__":
     log.info("lvi ibus engine 启动")
-    IMApp().run()
+    IMApp(exec_by_ibus=True).run()
