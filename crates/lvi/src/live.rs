@@ -46,7 +46,6 @@ pub struct UiState {
 #[derive(Debug)]
 pub enum UiCmd {
     Toggle,
-    Cancel,
 }
 
 // ---------------------------------------------------------------------------
@@ -114,11 +113,23 @@ pub(crate) fn build_draft() -> Result<Box<dyn AsrProvider>, String> {
     Ok(Box::new(Qwen3Provider::from_default_assets(4).ok_or("无可用草稿引擎")?))
 }
 
-pub(crate) fn build_final() -> Result<Box<dyn AsrProvider>, String> {
-    if let Some(p) = Qwen3Provider::from_default_assets(4) {
-        return Ok(Box::new(p));
+/// 终稿引擎按 `--engine` 选择优先级；首选缺失时自动降级到另一个。
+pub(crate) fn build_final(engine: &str) -> Result<Box<dyn AsrProvider>, String> {
+    fn qwen3(t: i32) -> Option<Box<dyn AsrProvider>> {
+        Qwen3Provider::from_default_assets(t).map(|p| Box::new(p) as _)
     }
-    Ok(Box::new(SenseVoiceProvider::from_default_assets(4).ok_or("无可用终稿引擎")?))
+    fn sensevoice(t: i32) -> Option<Box<dyn AsrProvider>> {
+        SenseVoiceProvider::from_default_assets(t).map(|p| Box::new(p) as _)
+    }
+    let (first, second): (
+        fn(i32) -> Option<Box<dyn AsrProvider>>,
+        fn(i32) -> Option<Box<dyn AsrProvider>>,
+    ) = if engine == "sensevoice" {
+        (sensevoice, qwen3)
+    } else {
+        (qwen3, sensevoice)
+    };
+    first(4).or_else(|| second(4)).ok_or_else(|| "无可用终稿引擎".to_string())
 }
 
 /// 热词表：`~/.config/linux-voice-input/hotwords.txt`，每行一个；
@@ -163,20 +174,22 @@ pub fn run(
     }));
     let (cmd_tx, cmd_rx) = crossbeam_channel::bounded::<UiCmd>(16);
     let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
-    let engine_owned = engine.to_string();
 
     let st = Arc::clone(&state);
+    let eng = engine.to_string();
     let coord = std::thread::Builder::new()
         .name("lvi-coord".into())
         .spawn(move || {
-            if let Err(e) = coordinate(&engine_owned, inject, hotwords_cli, st, cmd_rx) {
+            if let Err(e) = coordinate(&eng, inject, hotwords_cli, st, cmd_rx) {
                 let _ = err_tx.send(e);
             }
         })
         .map_err(|e| format!("线程创建失败: {e}"))?;
 
     let _ = gui;
-    drop(cmd_tx);
+    // cmd_tx 必须存活：它是 select! 里 cmd_rx 臂的发送端，
+    // 提前 drop 会让协调循环首轮即认为通道断开而直接退出
+    let _cmd_tx_keepalive = cmd_tx;
     coord.join().map_err(|_| "协调线程崩溃".to_string())?;
     err_rx.try_recv().map(Err).unwrap_or(Ok(()))
 }
@@ -263,7 +276,8 @@ fn coordinate(
 ) -> Result<(), String> {
     // 引擎线程各自构建（sherpa 句柄非 Send）。
     let draft = AsyncEngine::spawn("draft", build_draft)?;
-    let final_eng = AsyncEngine::spawn("final", build_final)?;
+    let final_engine = engine.to_string();
+    let final_eng = AsyncEngine::spawn("final", move || build_final(&final_engine))?;
     println!("引擎线程就绪：draft=最快引擎 / final={engine}");
     println!("== 冒烟预检 ==");
     let probes: [(&str, &AsyncEngine); 2] = [("draft", &draft), ("final", &final_eng)];
@@ -436,7 +450,6 @@ fn handle_cmd(
 ) -> Result<(), String> {
     let input = match cmd {
         UiCmd::Toggle => InputEvent::HotkeyDown,
-        UiCmd::Cancel => InputEvent::Cancel,
     };
     for c in machine.step(input) {
         match c {

@@ -16,8 +16,9 @@
 use crate::live::{make_mic, AsyncEngine, Phase, UiState};
 use lvi_core::asr::ContextHint;
 use lvi_core::post;
-use lvi_platform_x11::pill::{PillOverlay, PillPhase};
+use lvi_platform_x11::pill::{PillEvent, PillOverlay, PillPhase};
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -55,9 +56,12 @@ pub fn run(engine: &str, gui: bool, hotwords_cli: Option<String>) -> Result<(), 
 // UDS/JSON 控制接口：双向（daemon→引擎 事件；引擎→daemon 命令）
 // ---------------------------------------------------------------------------
 
-fn socket_path() -> PathBuf {
-    let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(runtime).join("lvi-input.sock")
+fn socket_path() -> Result<PathBuf, String> {
+    // 只落在 XDG_RUNTIME_DIR（systemd 下 0700、tmpfs 按用户隔离）：
+    // 这是本地 IPC 的信任边界，回退 /tmp 会让任意本地用户可伪装 daemon
+    let runtime = std::env::var("XDG_RUNTIME_DIR")
+        .map_err(|_| "XDG_RUNTIME_DIR 未设置（需图形会话环境），拒绝以不安全路径启动".to_string())?;
+    Ok(PathBuf::from(runtime).join("lvi-input.sock"))
 }
 
 fn emit_event(streams: &Mutex<Vec<UnixStream>>, event: &str, text: &str) {
@@ -88,32 +92,38 @@ fn serve_socket(
     streams: Arc<Mutex<Vec<UnixStream>>>,
     cmd_tx: crossbeam_channel::Sender<String>,
 ) -> Result<(), String> {
-    let path = socket_path();
+    let path = socket_path()?;
     let _ = std::fs::remove_file(&path);
     let listener =
         UnixListener::bind(&path).map_err(|e| format!("控制接口监听失败 {path:?}: {e}"))?;
-    println!("[启动] 控制接口: {path:?}");
+    // 仅属主可读写：事件流里含听写文本，且命令端可驱动注入
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("设置 socket 权限失败: {e}"))?;
+    println!("[启动] 控制接口: {path:?}（0600）");
     std::thread::Builder::new()
         .name("lvi-ctl".into())
         .spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                streams.lock().expect("streams").push(stream.try_clone().expect("clone"));
-                let cmd_tx = cmd_tx.clone();
+                // 写超时 200ms：慢/死客户端最多拖慢广播 200ms 后被剔除，
+                // 协调线程永不阻塞；读侧走独立 clone，不受影响
+                if stream.set_write_timeout(Some(Duration::from_millis(200))).is_err() {
+                    continue;
+                }
                 let Ok(reader) = stream.try_clone() else { continue };
+                streams.lock().expect("streams").push(stream);
+                let cmd_tx = cmd_tx.clone();
                 let _ = std::thread::Builder::new()
                     .name("lvi-ctl-read".into())
                     .spawn(move || {
                         for line in BufReader::new(reader).lines() {
                             let Ok(line) = line else { break };
-                            let cmd = if line.contains("finalize") {
-                                "finalize"
-                            } else if line.contains("cancel") {
-                                "cancel"
-                            } else if line.contains("start") {
-                                "start"
-                            } else {
-                                continue;
+                            // 协议为按行裸命令，精确匹配，防子串误触发
+                            let cmd = match line.trim() {
+                                "start" => "start",
+                                "stop" | "finalize" => "finalize",
+                                "cancel" => "cancel",
+                                _ => continue,
                             };
                             if cmd_tx.send(cmd.into()).is_err() {
                                 break;
@@ -129,8 +139,6 @@ fn serve_socket(
 // ---------------------------------------------------------------------------
 // 协调循环：热键门控 + 滚动流式 preedit + 回车润色
 // ---------------------------------------------------------------------------
-
-const FINAL_ID: u64 = u64::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Session {
@@ -150,7 +158,8 @@ fn coordinate(
 ) -> Result<(), String> {
     println!("[启动] 加载识别引擎…（草稿与终稿均为 {engine}，SenseVoice 仅作降级兜底）");
     let draft = AsyncEngine::spawn("draft", crate::live::build_draft)?;
-    let final_eng = AsyncEngine::spawn("final", crate::live::build_final)?;
+    let final_engine = engine.to_string();
+    let final_eng = AsyncEngine::spawn("final", move || crate::live::build_final(&final_engine))?;
     println!("== 识别线程就绪 ==");
 
     println!("[启动] 初始化麦克风…（会话激活后才采集）");
@@ -220,9 +229,12 @@ fn coordinate(
     let mut pending_draft = String::new();
     let mut audio_dirty = false;
     let mut draft_inflight = false;
-    let mut discard_final = false;
+    // 终稿代际：每次 finalize 递增，取消（Optimizing 中）也递增作废在途结果，
+    // 迟到的旧代结果一律丢弃——防串台进新会话的拼接文本
+    let mut final_gen: u64 = 0;
     let mut final_queue: std::collections::VecDeque<Vec<f32>> = std::collections::VecDeque::new();
     let mut final_texts: Vec<String> = Vec::new();
+    let mut tick_count: u64 = 0;
 
     loop {
         crossbeam_channel::select! {
@@ -296,6 +308,7 @@ fn coordinate(
                         // 幻觉/空文本，拆 ≤18s 逐块顺序润色，final 分支收割
                         // final_queue 后拼接。
                         const FINAL_CHUNK: usize = 18 * 16_000;
+                        final_gen += 1;
                         final_queue.clear();
                         final_texts.clear();
                         if req_audio.len() > FINAL_CHUNK {
@@ -308,12 +321,14 @@ fn coordinate(
                             final_queue
                                 .extend(tail.chunks(FINAL_CHUNK).map(<[f32]>::to_vec));
                         }
-                        final_eng.submit(FINAL_ID, req_audio, &hint_final);
+                        final_eng.submit(final_gen, req_audio, &hint_final);
                     }
                     ("stop", Session::Idle) => {}
                     ("cancel", Session::Optimizing) => {
-                        // 润色中取消：丢弃终稿
-                        discard_final = true;
+                        // 润色中取消：代际 +1 作废在途/排队结果
+                        final_gen += 1;
+                        final_queue.clear();
+                        final_texts.clear();
                         session = Session::Idle;
                         emit(&streams, "cancelled", "");
                         {
@@ -352,11 +367,25 @@ fn coordinate(
                 }
             }
             recv(tick_rx) -> _ => {
-                // 录音中定期打印采集状态（诊断用）
-                if session == Session::Recording {
+                tick_count += 1;
+                // 录音中定期打印采集状态（诊断用，5s 一次防刷屏）
+                if session == Session::Recording && tick_count % 50 == 0 {
                     let level = state.lock().unwrap().level;
-                    let samples = session_audio.len();
-                    println!("  [mic] 电平 {:.4} | 采样 {} | 分块等待 {}", level, samples, if audio_dirty { "有" } else { "无" });
+                    println!("  [mic] 电平 {:.4} | 采样 {}", level, session_audio.len());
+                }
+                // 麦克风线程意外死亡（设备拔出/服务重启）：结束会话而非僵死，
+                // 也避免下次 start 报「采集已在运行」后 `?` 杀死整个 daemon
+                if session == Session::Recording && !mic.is_alive() {
+                    println!("✕ 麦克风采集线程已退出，结束会话");
+                    let _ = mic.stop();
+                    session = Session::Idle;
+                    emit(&streams, "cancelled", "");
+                    {
+                        let mut u = state.lock().unwrap();
+                        u.phase = Phase::Idle;
+                        u.hint = "麦克风不可用，会话已结束".into();
+                        u.started_at = None;
+                    }
                 }
                 // 滚动重识别：录音中 + 有新音频 + 上一次草稿解码已完成
                 if session == Session::Recording
@@ -368,8 +397,16 @@ fn coordinate(
                     audio_dirty = false;
                     draft.submit(0, session_audio.clone(), &hint_plain);
                 }
-                // 药丸刷新（脉冲/电平/spinner）
+                // 药丸点击：主体=开始/提交，✕=取消（经命令通道走统一处理）
                 if let Some(p) = pill.as_ref() {
+                    while let Some(ev) = p.try_event() {
+                        let cmd = match ev {
+                            PillEvent::Toggle if session == Session::Recording => "finalize",
+                            PillEvent::Toggle => "start",
+                            PillEvent::Cancel => "cancel",
+                        };
+                        let _ = cmd_tx.send(cmd.into());
+                    }
                     let level = state.lock().unwrap().level;
                     let pp = match session {
                         Session::Idle => PillPhase::Hidden,
@@ -384,72 +421,70 @@ fn coordinate(
                 }
             }
             recv(draft.res_rx) -> msg => {
+                // 引擎线程退出（panic 后发送端销毁）：干净退出而非 100% CPU 忙转
+                let Ok((_id, text, elapsed)) = msg else {
+                    return Err("草稿引擎线程已退出".into());
+                };
                 draft_inflight = false;
-                if let Ok((_id, text, elapsed)) = msg {
-                    if session != Session::Recording {
-                        continue; // 会话已结束，丢弃迟到草稿
-                    }
-                    // 多语言幻觉过滤（假名/谚文 = 噪声误识别）
-                    let text = post::strip_foreign_scripts(&text);
-                    if text.trim().is_empty() {
-                        continue;
-                    }
-                    // preedit 单调增长：识别文本只会变长不会缩短（防止闪烁）
-                    if text.chars().count() >= pending_draft.chars().count() {
-                        println!("  preedit⟳ 「{text}」（{elapsed:?}）");
-                        emit(&streams, "partial", &text);
-                        // 维护防幻觉护栏的基准：最后一份已上屏草稿
-                        pending_draft = text.clone();
-                        {
-                            let mut u = state.lock().unwrap();
-                            u.draft = text.clone();
-                            u.hint = "录音中… 回车上屏 · Esc 取消".into();
-                        }
+                if session != Session::Recording {
+                    continue; // 会话已结束，丢弃迟到草稿
+                }
+                // 多语言幻觉过滤（假名/谚文 = 噪声误识别）
+                let text = post::strip_foreign_scripts(&text);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                // preedit 单调增长：识别文本只会变长不会缩短（防止闪烁）
+                if text.chars().count() >= pending_draft.chars().count() {
+                    println!("  preedit⟳ 「{text}」（{elapsed:?}）");
+                    emit(&streams, "partial", &text);
+                    // 维护防幻觉护栏的基准：最后一份已上屏草稿
+                    pending_draft = text.clone();
+                    {
+                        let mut u = state.lock().unwrap();
+                        u.draft = text.clone();
+                        u.hint = "录音中… 回车上屏 · Esc 取消".into();
                     }
                 }
             }
             recv(final_eng.res_rx) -> msg => {
-                if let Ok((_id, text, _elapsed)) = msg {
-                    if discard_final {
-                        // 润色中已取消：丢弃本轮全部结果（含未跑的分块），不上屏
-                        discard_final = false;
-                        final_texts.clear();
-                        final_queue.clear();
-                        println!("✕ 丢弃已取消的润色结果");
-                        continue;
-                    }
-                    final_texts.push(post::strip_foreign_scripts(&text));
-                    if let Some(next) = final_queue.pop_front() {
-                        final_eng.submit(FINAL_ID, next, &hint_final);
-                        continue;
-                    }
-                    session = Session::Idle;
-                    // 全部分块完成：拼接 + 口头标点 + 繁→简 + 防幻觉护栏
-                    let mut text = post::apply(
-                        &post::to_simplified(&final_texts.concat()),
-                        &post_rules,
-                    );
-                    text = post::strip_foreign_scripts(&text);
-                    // 防幻觉护栏：终稿异常缩短（< 草稿一半）是截断/解码幻觉特征，
-                    // 回退采用草稿——宁要粗糙的真话，不要漂亮的胡说。
-                    // 纯标点草稿不算数（静音会话的「。」不该被当成稿子上屏）。
-                    if has_content(&pending_draft)
-                        && text.chars().count() * 2 < pending_draft.chars().count()
-                    {
-                        println!("⚠ 终稿异常缩短（{text:?}），回退采用 preedit");
-                        text = pending_draft.clone();
-                    }
-                    println!("✓ 上屏：{text}");
-                    emit(&streams, "final", &text);
-                    {
-                        let mut u = state.lock().unwrap();
-                        u.phase = Phase::Idle;
-                        u.draft = text.clone();
-                        u.hint = format!("✓ 已上屏（{} 块）", final_texts.len());
-                        u.started_at = None;
-                    }
-                    final_texts.clear();
+                let Ok((id, text, _elapsed)) = msg else {
+                    return Err("终稿引擎线程已退出".into());
+                };
+                if id != final_gen {
+                    continue; // 已取消/过期会话的迟到结果，整代作废
                 }
+                final_texts.push(post::strip_foreign_scripts(&text));
+                if let Some(next) = final_queue.pop_front() {
+                    final_eng.submit(final_gen, next, &hint_final);
+                    continue;
+                }
+                session = Session::Idle;
+                // 全部分块完成：拼接 + 口头标点 + 繁→简 + 防幻觉护栏
+                let mut text = post::apply(
+                    &post::to_simplified(&final_texts.concat()),
+                    &post_rules,
+                );
+                text = post::strip_foreign_scripts(&text);
+                // 防幻觉护栏：终稿异常缩短（< 草稿一半）是截断/解码幻觉特征，
+                // 回退采用草稿——宁要粗糙的真话，不要漂亮的胡说。
+                // 纯标点草稿不算数（静音会话的「。」不该被当成稿子上屏）。
+                if has_content(&pending_draft)
+                    && text.chars().count() * 2 < pending_draft.chars().count()
+                {
+                    println!("⚠ 终稿异常缩短（{text:?}），回退采用 preedit");
+                    text = pending_draft.clone();
+                }
+                println!("✓ 上屏：{text}");
+                emit(&streams, "final", &text);
+                {
+                    let mut u = state.lock().unwrap();
+                    u.phase = Phase::Idle;
+                    u.draft = text.clone();
+                    u.hint = format!("✓ 已上屏（{} 块）", final_texts.len());
+                    u.started_at = None;
+                }
+                final_texts.clear();
             }
         }
     }

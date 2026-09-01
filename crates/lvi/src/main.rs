@@ -68,7 +68,7 @@ fn main() {
         Some("dictate") => dictate(it.collect()),
         other => {
             println!(
-                "lvi {} — 用法:\n  lvi live [--engine qwen3|sensevoice] [--no-inject] [--no-gui] [--hotwords 词1,词2]\n  lvi mic-test\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
+                "lvi {} — 用法:\n  lvi daemon [--engine qwen3|sensevoice] [--no-gui] [--hotwords 词1,词2]  # 常驻服务（配合 IBus 引擎）\n  lvi live [--engine qwen3|sensevoice] [--no-inject] [--no-gui] [--hotwords 词1,词2]\n  lvi mic-test\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
                 env!("CARGO_PKG_VERSION")
             );
             if other.is_some() {
