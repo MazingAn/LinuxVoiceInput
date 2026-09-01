@@ -7,9 +7,8 @@ license.workspace = true
 
 [dependencies]
 lvi-core = { path = "../lvi-core" }
-enigo = { version = "0.5", default-features = false, features = ["x11rb"] }
 crossbeam-channel = "0.5"
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["xtest"] }
 
 # 麦克风采集（cpal 库路线，ADR-003/011）。需要 libasound2-dev + pkg-config：
 #   sudo apt install -y libasound2-dev pkg-config

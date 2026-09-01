@@ -1,23 +1,105 @@
 //! 文本注入（ADR-011 TextInjector 端口的 X11 适配）。
 //!
-//! 注入策略（实测修正）：**一律走剪贴板粘贴通道**。此前用 enigo 逐字模拟
-//! 按键，会被目标应用的输入法（fcitx5 等）当作拼音按键拦截——调起候选窗、
-//! 产生错字。粘贴不经过输入法组合态，对中文/英文/符号都稳定。
-//! 剪贴板写入用 xclip；粘贴用 enigo XTest 发 Ctrl+V。
-//! 非线程安全：注入统一在协调线程执行（ADR-004）。
+//! 实现：x11rb 纯 Rust XTest（不依赖 enigo/xdotool/libxdo——enigo 在部分
+//! 会话中 keymap 初始化会失败/阻塞，而本注入通道只需要三个按键）。
+//! 策略：**一律剪贴板粘贴**（xclip 写 + Ctrl+V），不经过输入法组合态；
+//! 退格用 XTest BackSpace。非线程安全：统一在注入线程执行（ADR-004）。
 
 use std::io::Write;
 use std::process::{Command, Stdio};
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::ConnectionExt as _;
+use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::protocol::xproto::Keycode;
+
+// Keysyms：Control_L / v / BackSpace
+const KS_CONTROL_L: u32 = 0xffe3;
+const KS_V: u32 = 0x0076;
+const KS_BACKSPACE: u32 = 0xff08;
+const KEY_PRESS: u8 = 2;
+const KEY_RELEASE: u8 = 3;
 
 pub struct TextInjectorX11 {
-    inner: enigo::Enigo,
+    conn: x11rb::rust_connection::RustConnection,
+    root: x11rb::protocol::xproto::Window,
+    kc_ctrl: Keycode,
+    kc_v: Keycode,
+    kc_backspace: Keycode,
 }
 
 impl TextInjectorX11 {
     pub fn new() -> Result<Self, String> {
-        let inner = enigo::Enigo::new(&enigo::Settings::default())
-            .map_err(|e| format!("Enigo 初始化失败: {e}"))?;
-        Ok(Self { inner })
+        let (conn, screen_num) =
+            x11rb::connect(None).map_err(|e| format!("X11 连接失败: {e}"))?;
+        let root = conn
+            .setup()
+            .roots
+            .get(screen_num)
+            .ok_or("无可用屏幕")?
+            .root;
+
+        // XTest 扩展可用性检查
+        let xt = conn
+            .xtest_get_version(2, 2)
+            .map_err(|e| format!("XTest 查询失败: {e}"))?
+            .reply()
+            .map_err(|e| format!("XTest 应答失败: {e}"))?;
+        if xt.major_version < 2 {
+            return Err("XTest 扩展不可用".into());
+        }
+
+        let (kc_ctrl, kc_v, kc_backspace) = Self::find_keycodes(&conn)?;
+        Ok(Self { conn, root, kc_ctrl, kc_v, kc_backspace })
+    }
+
+    /// 在当前键盘映射中查找目标 keysym 对应的 keycode。
+    fn find_keycodes(
+        conn: &x11rb::rust_connection::RustConnection,
+    ) -> Result<(Keycode, Keycode, Keycode), String> {
+        let setup = conn.setup();
+        let (min, max) = (setup.min_keycode, setup.max_keycode);
+        let count = max - min + 1;
+        let reply = conn
+            .get_keyboard_mapping(min, count)
+            .map_err(|e| format!("{e}"))?
+            .reply()
+            .map_err(|e| format!("{e}"))?;
+        let per = reply.keysyms_per_keycode as usize;
+        let want = [(KS_CONTROL_L, "Control_L"), (KS_V, "v"), (KS_BACKSPACE, "BackSpace")];
+        let mut found = [None::<Keycode>; 3];
+        for (idx, keysyms) in reply.keysyms.chunks(per).enumerate() {
+            for (i, (ks, _name)) in want.iter().enumerate() {
+                if found[i].is_none() && keysyms.contains(ks) {
+                    found[i] = Some(min + idx as Keycode);
+                }
+            }
+        }
+        for (i, (_ks, name)) in want.iter().enumerate() {
+            found[i].ok_or_else(|| format!("键盘映射中找不到 {name}（布局异常？）"))?;
+        }
+        Ok((found[0].unwrap(), found[1].unwrap(), found[2].unwrap()))
+    }
+
+    fn fake_key(&self, event: u8, kc: Keycode) -> Result<(), String> {
+        self.conn
+            .xtest_fake_input(event, kc, 0, self.root, 0, 0, 0)
+            .map_err(|e| format!("{e}"))?
+            .check()
+            .map_err(|e| format!("XTest 事件失败({event}): {e}"))
+    }
+
+    fn key_click(&self, kc: Keycode) -> Result<(), String> {
+        self.fake_key(KEY_PRESS, kc)?;
+        self.fake_key(KEY_RELEASE, kc)?;
+        self.conn.flush().map_err(|e| format!("{e}"))
+    }
+
+    fn ctrl_v(&self) -> Result<(), String> {
+        self.fake_key(KEY_PRESS, self.kc_ctrl)?;
+        let r = self.key_click(self.kc_v);
+        self.fake_key(KEY_RELEASE, self.kc_ctrl)?;
+        self.conn.flush().map_err(|e| format!("{e}"))?;
+        r
     }
 
     fn set_clipboard(text: &str) -> Result<(), String> {
@@ -41,31 +123,13 @@ impl TextInjectorX11 {
         }
     }
 
-    fn paste(&mut self) -> Result<(), String> {
-        use enigo::{Direction, Keyboard};
-        self.inner.key(enigo::Key::Control, Direction::Press).map_err(|e| e.to_string())?;
-        let r = self.inner.key(enigo::Key::Unicode('v'), Direction::Click);
-        let _ = self.inner.key(enigo::Key::Control, Direction::Release);
-        r.map_err(|e| format!("粘贴按键失败: {e}"))
-    }
-
-    fn backspace(&mut self, n: usize) -> Result<(), String> {
-        use enigo::{Direction, Keyboard};
-        for _ in 0..n {
-            self.inner
-                .key(enigo::Key::Backspace, Direction::Click)
-                .map_err(|e| format!("退格失败: {e}"))?;
-        }
-        Ok(())
-    }
-
-    /// 流式草稿增量：写剪贴板 + 粘贴（不经输入法）。
+    /// 流式草稿增量：写剪贴板 + 粘贴（不经输入法组合态）。
     pub fn append_draft(&mut self, text: &str) -> Result<(), String> {
         if text.is_empty() {
             return Ok(());
         }
         Self::set_clipboard(text)?;
-        self.paste()
+        self.ctrl_v()
     }
 
     /// 用最终文本替换当前草稿；diff 为零时跳过（ADR-012 增强 C）。
@@ -73,7 +137,9 @@ impl TextInjectorX11 {
         if draft == final_text {
             return Ok(());
         }
-        self.backspace(draft.chars().count())?;
+        for _ in 0..draft.chars().count() {
+            self.key_click(self.kc_backspace)?;
+        }
         self.append_draft(final_text)
     }
 

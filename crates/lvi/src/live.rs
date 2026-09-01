@@ -191,6 +191,68 @@ pub fn run(
 }
 
 // ---------------------------------------------------------------------------
+// 注入 actor：专属线程持有 enigo（非 Send），初始化超时即降级为仅打印
+// （ADR-004/011；实测 enigo 初始化可能永久阻塞在 X11 应答上，不能拖死启动）
+// ---------------------------------------------------------------------------
+
+enum InjCmd {
+    Append(String),
+    Replace(String, String),
+    Clear(String),
+}
+
+struct InjectorActor {
+    cmd_tx: crossbeam_channel::Sender<InjCmd>,
+}
+
+impl InjectorActor {
+    fn spawn_with_timeout(timeout: Duration) -> Option<Self> {
+        let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<InjCmd>();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        let spawned = std::thread::Builder::new()
+            .name("lvi-inject".into())
+            .spawn(move || {
+                let mut inj = match lvi_platform_x11::injector::TextInjectorX11::new() {
+                    Ok(i) => i,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+                let _ = ready_tx.send(Ok(()));
+                for cmd in cmd_rx.iter() {
+                    let r = match cmd {
+                        InjCmd::Append(t) => inj.append_draft(&t),
+                        InjCmd::Replace(d, f) => inj.replace_draft(&d, &f),
+                        InjCmd::Clear(d) => inj.clear_draft(&d),
+                    };
+                    if let Err(e) = r {
+                        eprintln!("注入失败: {e}");
+                    }
+                }
+            });
+        if spawned.is_err() {
+            return None;
+        }
+        match ready_rx.recv_timeout(timeout) {
+            Ok(Ok(())) => Some(Self { cmd_tx }),
+            Ok(Err(e)) => {
+                println!("文本注入不可用：{e}（本次会话草稿仅打印）");
+                None
+            }
+            Err(_) => {
+                println!("文本注入初始化超时（{timeout:?}），本次会话降级为仅打印模式");
+                None
+            }
+        }
+    }
+
+    fn send(&self, cmd: InjCmd) {
+        let _ = self.cmd_tx.send(cmd);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 协调循环（ADR-004：唯一状态拥有者，运行于专属线程，永不被推理阻塞）
 // ---------------------------------------------------------------------------
 
@@ -225,9 +287,9 @@ fn coordinate(
 
     println!("[启动] 初始化麦克风…");
     let mut mic: Box<dyn lvi_core::audio::AudioInput> = make_mic()?;
-    println!("[启动] 初始化文本注入…");
     let mut injector = if inject {
-        Some(lvi_platform_x11::injector::TextInjectorX11::new()?)
+        println!("[启动] 初始化文本注入…（5 秒超时，超时降级为仅打印）");
+        InjectorActor::spawn_with_timeout(Duration::from_secs(5))
     } else {
         println!("(--no-inject：注入关闭，草稿仅打印与 GUI 显示)");
         None
@@ -281,13 +343,13 @@ fn coordinate(
             recv(hk_rx) -> _ => {
                 handle_cmd(&mut machine, UiCmd::Toggle, &draft, &final_eng, &mut mic,
                     &audio_tx, &audio_rx, &mut vad, &mut session_audio, &mut seg_submitted,
-                    &mut seg_received, injector.as_mut(), &hint_final, &hint_plain, &state)?;
+                    &mut seg_received, injector.as_ref(), &hint_final, &hint_plain, &state)?;
             }
             recv(cmd_rx) -> msg => match msg {
                 Ok(cmd) => {
                     handle_cmd(&mut machine, cmd, &draft, &final_eng, &mut mic,
                         &audio_tx, &audio_rx, &mut vad, &mut session_audio, &mut seg_submitted,
-                        &mut seg_received, injector.as_mut(), &hint_final, &hint_plain,
+                        &mut seg_received, injector.as_ref(), &hint_final, &hint_plain,
                         &state)?;
                 }
                 Err(_) => {
@@ -313,8 +375,8 @@ fn coordinate(
                         println!("  草稿+ 「{text}」（{elapsed:?}）");
                         for c in machine.step(InputEvent::PartialText { text: text.clone() }) {
                             if let Command::AppendDraft { text } = c {
-                                if let Some(inj) = injector.as_mut() {
-                                    inj.append_draft(&text)?;
+                                if let Some(inj) = injector.as_ref() {
+                                    inj.send(InjCmd::Append(text.clone()));
                                 }
                                 state.lock().unwrap().draft.push_str(&text);
                             }
@@ -341,8 +403,8 @@ fn coordinate(
                         println!("终稿（{elapsed:?}）：{final_text}");
                         for c in machine.step(InputEvent::FinalText { text: final_text.clone() }) {
                             if let Command::ReplaceDraft { .. } = c {
-                                if let Some(inj) = injector.as_mut() {
-                                    inj.replace_draft(&draft_text, &final_text)?;
+                                if let Some(inj) = injector.as_ref() {
+                                    inj.send(InjCmd::Replace(draft_text.clone(), final_text.clone()));
                                 }
                                 let mut u = state.lock().unwrap();
                                 u.phase = Phase::Idle;
@@ -372,7 +434,7 @@ fn handle_cmd(
     session_audio: &mut Vec<f32>,
     seg_id: &mut u64,
     seg_received: &mut u64,
-    mut injector: Option<&mut lvi_platform_x11::injector::TextInjectorX11>,
+    injector: Option<&InjectorActor>,
     hint_final: &ContextHint,
     hint_plain: &ContextHint,
     state: &Arc<Mutex<UiState>>,
@@ -416,8 +478,8 @@ fn handle_cmd(
                             println!("  草稿+ 「{text}」（{elapsed:?}）");
                             for c in machine.step(InputEvent::PartialText { text: text.clone() }) {
                                 if let Command::AppendDraft { text } = c {
-                                    if let Some(inj) = injector.as_mut() {
-                                        inj.append_draft(&text)?;
+                                    if let Some(inj) = injector {
+                                        inj.send(InjCmd::Append(text.clone()));
                                     }
                                     state.lock().unwrap().draft.push_str(&text);
                                 }
@@ -443,8 +505,8 @@ fn handle_cmd(
                 unreachable!("由结果事件路径处理")
             }
             Command::ClearDraft { draft } => {
-                if let Some(inj) = injector.as_mut().map(|r| &mut **r) {
-                    inj.clear_draft(&draft)?;
+                if let Some(inj) = injector {
+                    inj.send(InjCmd::Clear(draft.clone()));
                 }
                 let mut u = state.lock().unwrap();
                 u.phase = Phase::Idle;
