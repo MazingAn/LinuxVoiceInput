@@ -1,5 +1,6 @@
 # Rust
 /target
+**/target/
 Cargo.lock.orig
 **/*.rs.bk
 
@@ -16,7 +17,12 @@ assets/
 
 # 日志与评估输出
 *.log
+/logs/
 /eval/
+
+# Python 字节码
+__pycache__/
+*.pyc
 
 # 本地工具会话状态
 .zcode/
