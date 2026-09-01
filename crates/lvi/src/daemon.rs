@@ -221,7 +221,6 @@ fn coordinate(
     let mut audio_dirty = false;
     let mut draft_inflight = false;
     let mut mic_on = false;
-    let mut final_inflight = false;
     let mut discard_final = false;
     let mut final_queue: std::collections::VecDeque<Vec<f32>> = std::collections::VecDeque::new();
     let mut final_texts: Vec<String> = Vec::new();
@@ -287,7 +286,6 @@ fn coordinate(
                             session_audio.extend_from_slice(&chunk);
                         }
                         session = Session::Optimizing;
-                        final_inflight = true;
                         {
                             let mut u = state.lock().unwrap();
                             u.phase = Phase::Optimizing;
