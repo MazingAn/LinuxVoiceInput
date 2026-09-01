@@ -287,7 +287,7 @@ fn coordinate(
 
     println!("[启动] 初始化麦克风…");
     let mut mic: Box<dyn lvi_core::audio::AudioInput> = make_mic()?;
-    let mut injector = if inject {
+    let injector = if inject {
         println!("[启动] 初始化文本注入…（5 秒超时，超时降级为仅打印）");
         InjectorActor::spawn_with_timeout(Duration::from_secs(5))
     } else {
