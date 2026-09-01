@@ -32,6 +32,11 @@ pub fn default_rules() -> Vec<Rule> {
         .collect()
 }
 
+/// 繁→简统一（Qwen3 终稿偶发输出繁体，实测「開放時間：早上九點」）。
+pub fn to_simplified(text: &str) -> String {
+    fast2s::convert(text)
+}
+
 /// 应用规则：将口头指令词替换为符号/动作。前一词符为中文/文本时直接拼接，
 /// 上屏端已有空格分词逻辑无需感知。
 pub fn apply(text: &str, rules: &[Rule]) -> String {

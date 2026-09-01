@@ -1,0 +1,23 @@
+<component>
+  <name>org.lvi.IBus</name>
+  <description>LinuxVoiceInput 语音输入（本地识别 + 上下文感知）</description>
+  <exec>/home/mazingan/Repos/LinuxVoiceInput/engines/ibus/lvi-ibus-engine.py</exec>
+  <version>1</version>
+  <author>LinuxVoiceInput</author>
+  <license>Apache-2.0</license>
+  <homepage>https://github.com/mazingan/LinuxVoiceInput</homepage>
+  <textdomain>lvi</textdomain>
+  <engines>
+    <engine>
+      <name>lvi</name>
+      <symbol>🎙</symbol>
+      <language>zh</language>
+      <license>Apache-2.0</license>
+      <author>LinuxVoiceInput</author>
+      <layout>default</layout>
+      <longname>语音输入 (lvi)</longname>
+      <description>本地语音输入：说话即出字，停顿自动上屏</description>
+      <icon>audio-input-microphone</icon>
+    </engine>
+  </engines>
+</component>

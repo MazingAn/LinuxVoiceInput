@@ -11,12 +11,30 @@ use lvi_engine_sherpa::{read_wav_16k, Qwen3Provider, SenseVoiceProvider, SpeechS
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod daemon;
 mod gui;
 mod live;
 
 fn main() {
     let mut it = std::env::args().skip(1);
     match it.next().as_deref() {
+        Some("daemon") => {
+            let mut engine = "qwen3".to_string();
+            let mut gui = true;
+            let mut hotwords: Option<String> = None;
+            while let Some(x) = it.next() {
+                match x.as_str() {
+                    "--engine" => engine = it.next().unwrap_or_else(|| engine.clone()),
+                    "--no-gui" => gui = false,
+                    "--hotwords" => hotwords = it.next(),
+                    other => { eprintln!("daemon: 未知参数 {other}"); std::process::exit(2); }
+                }
+            }
+            if let Err(e) = daemon::run(&engine, gui, hotwords) {
+                eprintln!("daemon: {e}");
+                std::process::exit(1);
+            }
+        }
         Some("live") => {
             let mut engine = "qwen3".to_string();
             let mut inject = true;

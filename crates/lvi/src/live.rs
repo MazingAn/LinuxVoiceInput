@@ -53,14 +53,14 @@ pub enum UiCmd {
 // 异步识别引擎：专属线程 + 请求/结果通道（ADR-004 推理离协调线程）
 // ---------------------------------------------------------------------------
 
-struct AsyncEngine {
-    req_tx: crossbeam_channel::Sender<(u64, Vec<f32>, ContextHint)>,
-    res_rx: crossbeam_channel::Receiver<(u64, String, Duration)>,
+pub(crate) struct AsyncEngine {
+    pub(crate) req_tx: crossbeam_channel::Sender<(u64, Vec<f32>, ContextHint)>,
+    pub(crate) res_rx: crossbeam_channel::Receiver<(u64, String, Duration)>,
 }
 
 impl AsyncEngine {
     /// `build` 在新线程内执行（sherpa 句柄非 Send，必须原地构建）。
-    fn spawn(
+    pub(crate) fn spawn(
         tag: &'static str,
         build: impl FnOnce() -> Result<Box<dyn AsrProvider>, String> + Send + 'static,
     ) -> Result<Self, String> {
@@ -101,20 +101,20 @@ impl AsyncEngine {
         Ok(Self { req_tx, res_rx })
     }
 
-    fn submit(&self, id: u64, samples: Vec<f32>, hint: &ContextHint) {
+    pub(crate) fn submit(&self, id: u64, samples: Vec<f32>, hint: &ContextHint) {
         let _ = self.req_tx.send((id, samples, hint.clone()));
     }
 
 }
 
-fn build_draft() -> Result<Box<dyn AsrProvider>, String> {
+pub(crate) fn build_draft() -> Result<Box<dyn AsrProvider>, String> {
     if let Some(p) = SenseVoiceProvider::from_default_assets(4) {
         return Ok(Box::new(p));
     }
     Ok(Box::new(Qwen3Provider::from_default_assets(4).ok_or("无可用草稿引擎")?))
 }
 
-fn build_final() -> Result<Box<dyn AsrProvider>, String> {
+pub(crate) fn build_final() -> Result<Box<dyn AsrProvider>, String> {
     if let Some(p) = Qwen3Provider::from_default_assets(4) {
         return Ok(Box::new(p));
     }
@@ -563,7 +563,7 @@ pub fn mic_test() -> Result<(), String> {
     Ok(())
 }
 
-fn make_mic() -> Result<Box<dyn lvi_core::audio::AudioInput>, String> {
+pub(crate) fn make_mic() -> Result<Box<dyn lvi_core::audio::AudioInput>, String> {
     mic_impl()
 }
 
