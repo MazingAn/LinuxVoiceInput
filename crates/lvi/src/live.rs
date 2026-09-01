@@ -564,6 +564,8 @@ fn mic_impl() -> Result<Box<dyn lvi_core::audio::AudioInput>, String> {
     Ok(Box::new(mic))
 }
 
+/// mic-test 显示的峰值已含增益（增益在采集适配层应用）
+
 #[cfg(not(feature = "mic"))]
 fn mic_impl() -> Result<Box<dyn lvi_core::audio::AudioInput>, String> {
     Err(

@@ -11,15 +11,14 @@ crossbeam-channel = "0.5"
 x11rb = { version = "0.13", features = ["xtest", "shape"] }
 tiny-skia = "0.11"
 
-# 麦克风采集（cpal 库路线，ADR-003/011）。需要 libasound2-dev + pkg-config：
-#   sudo apt install -y libasound2-dev pkg-config
-# 构建解锁：cargo build --features mic
-[dependencies.cpal]
-version = "0.15"
+# 麦克风采集（libpulse 库路线，PipeWire 兼容 API；ADR-014）。
+# 纯用户态链接系统 libpulse，无需 libasound2-dev。
+[dependencies.libpulse-binding]
+version = "2"
 optional = true
-[dependencies.rtrb]
-version = "0.3"
+[dependencies.libpulse-simple-binding]
+version = "2"
 optional = true
 
 [features]
-mic = ["dep:cpal", "dep:rtrb"]
+mic = ["dep:libpulse-binding", "dep:libpulse-simple-binding"]

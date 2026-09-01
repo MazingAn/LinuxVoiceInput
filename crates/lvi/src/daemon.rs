@@ -129,7 +129,6 @@ fn serve_socket(
 // ---------------------------------------------------------------------------
 
 const FINAL_ID: u64 = u64::MAX;
-const DRAFT_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Session {
@@ -338,6 +337,12 @@ fn coordinate(
                 }
             }
             recv(tick_rx) -> _ => {
+                // 录音中定期打印采集状态（诊断用）
+                if session == Session::Recording {
+                    let level = state.lock().unwrap().level;
+                    let samples = session_audio.len();
+                    println!("  [mic] 电平 {:.4} | 采样 {} | 分块等待 {}", level, samples, if audio_dirty { "有" } else { "无" });
+                }
                 // 滚动重识别：录音中 + 有新音频 + 上一次草稿解码已完成
                 if session == Session::Recording
                     && audio_dirty
@@ -384,21 +389,36 @@ fn coordinate(
                 }
             }
             recv(final_eng.res_rx) -> msg => {
-                if let Ok((_id, text, elapsed)) = msg {
-                    discard_final = false;
+                if let Ok((_id, text, _elapsed)) = msg {
+                    final_texts.push(post::strip_foreign_scripts(&text));
+                    if let Some(next) = final_queue.pop_front() {
+                        final_eng.submit(FINAL_ID, next, &hint_final);
+                        continue;
+                    }
                     session = Session::Idle;
-                    // 口头标点 + 繁→简 + 多语言过滤 + 防幻觉护栏
-                    let mut text = post::apply(&post::to_simplified(&text), &post_rules);
+                    // 全部分块完成：拼接 + 口头标点 + 繁→简 + 防幻觉护栏
+                    let mut text = post::apply(
+                        &post::to_simplified(&final_texts.concat()),
+                        &post_rules,
+                    );
                     text = post::strip_foreign_scripts(&text);
-                    println!("✓ 上屏：{text}（{elapsed:?}）");
+                    let _ = discard_final;
+                    if !pending_draft.is_empty()
+                        && text.chars().count() * 2 < pending_draft.chars().count()
+                    {
+                        println!("⚠ 终稿异常缩短（{text:?}），回退采用 preedit");
+                        text = pending_draft.clone();
+                    }
+                    println!("✓ 上屏：{text}");
                     emit(&streams, "final", &text);
                     {
                         let mut u = state.lock().unwrap();
                         u.phase = Phase::Idle;
-                        u.draft = text;
-                        u.hint = "✓ 已上屏".into();
+                        u.draft = text.clone();
+                        u.hint = format!("✓ 已上屏（{} 块）", final_texts.len());
                         u.started_at = None;
                     }
+                    final_texts.clear();
                 }
             }
         }
