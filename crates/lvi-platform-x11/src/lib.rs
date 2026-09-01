@@ -11,6 +11,7 @@
 //! - ContextSource / HotkeySource / TrayFront 随一期增量落位。
 
 pub mod cursor;
+pub mod pill;
 pub mod wm;
 pub mod injector;
 

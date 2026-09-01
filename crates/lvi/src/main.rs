@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 mod daemon;
-mod gui;
 mod live;
 
 fn main() {

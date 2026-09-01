@@ -2,19 +2,21 @@
 //!
 //! 交互模型（用户定稿，输入法标准形态）：
 //! 1. **热键门控**：Ctrl+Alt+Space 进入录音模式；不按就绝不录音
-//! 2. **实时流式 preedit**：说话过程中，每 ~250ms 把整段会话音频重新识别、
-//!    **整段替换** preedit——文字随语音实时出现并持续自我修正（用户明确
-//!    接受"删了重替换"，要求第一声之后尽快出字）
+//! 2. **滚动流式 preedit**：录音中每 250ms 将整段会话音频重识别、
+//!    **整段替换** preedit（IBus 原生光标处内联，跟随光标；用户明确接受
+//!    "删了重替换"，要求第一声之后尽快出字）；不做固定秒数机械切块
 //! 3. **回车触发润色**：用户按回车（IBus 引擎拦截）→ 终稿引擎全音频重识别
 //!    （热词+后处理+防幻觉）→ commit 替换 preedit；不自动润色
 //! 4. **Esc 取消**：清除 preedit，丢弃音频
+//! 5. 草稿与终稿均为质量引擎（Qwen3）；SenseVoice 仅作模型缺失时兜底
+//! 6. 药丸状态组件：override-redirect 顶层组件，永不夺焦点
 //!
-//! 控制接口：UDS/JSON 双向（`$XDG_RUNTIME_DIR/lvi-input.sock`），
-//! 事件下行 partial/final/state/cancelled，命令上行 finalize/cancel。
+//! 控制接口：UDS/JSON 双向（`$XDG_RUNTIME_DIR/lvi-input.sock`）。
 
 use crate::live::{make_mic, AsyncEngine, Phase, UiState};
 use lvi_core::asr::ContextHint;
 use lvi_core::post;
+use lvi_platform_x11::pill::{PillEvent, PillOverlay, PillPhase};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -30,32 +32,23 @@ pub fn run(engine: &str, gui: bool, hotwords_cli: Option<String>) -> Result<(), 
     let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
     let engine_owned = engine.to_string();
     let st = Arc::clone(&state);
+    let pill = if gui {
+        lvi_platform_x11::pill::PillOverlay::new().ok()
+    } else {
+        None
+    };
 
     let coord = std::thread::Builder::new()
         .name("lvi-coord".into())
         .spawn(move || {
-            if let Err(e) = coordinate(&engine_owned, hotwords_cli, st) {
+            if let Err(e) = coordinate(&engine_owned, hotwords_cli, pill, st) {
                 let _ = err_tx.send(e);
             }
         })
         .map_err(|e| format!("线程创建失败: {e}"))?;
 
-    if gui {
-        let gui_err = crate::gui::run_overlay(Arc::clone(&state), dummy_cmd_tx());
-        let _ = coord.join();
-        match gui_err {
-            Ok(()) => err_rx.try_recv().map(Err).unwrap_or(Ok(())),
-            e => e,
-        }
-    } else {
-        coord.join().map_err(|_| "协调线程崩溃".to_string())?;
-        err_rx.try_recv().map(Err).unwrap_or(Ok(()))
-    }
-}
-
-fn dummy_cmd_tx() -> crossbeam_channel::Sender<crate::live::UiCmd> {
-    let (tx, _rx) = crossbeam_channel::bounded::<crate::live::UiCmd>(1);
-    tx
+    coord.join().map_err(|_| "协调线程崩溃".to_string())?;
+    err_rx.try_recv().map(Err).unwrap_or(Ok(()))
 }
 
 // ---------------------------------------------------------------------------
@@ -73,7 +66,6 @@ fn emit_event(streams: &Mutex<Vec<UnixStream>>, event: &str, text: &str) {
     ss.retain_mut(|s| s.write_all(line.as_bytes()).is_ok());
 }
 
-/// 最小 JSON 字符串转义
 fn json_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -107,7 +99,6 @@ fn serve_socket(
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
                 streams.lock().expect("streams").push(stream.try_clone().expect("clone"));
-                // 每连接一个读取线程：解析引擎上行命令
                 let cmd_tx = cmd_tx.clone();
                 let Ok(reader) = stream.try_clone() else { continue };
                 let _ = std::thread::Builder::new()
@@ -115,7 +106,6 @@ fn serve_socket(
                     .spawn(move || {
                         for line in BufReader::new(reader).lines() {
                             let Ok(line) = line else { break };
-                            // JSON: {"cmd":"finalize"|"cancel"}
                             let cmd = if line.contains("finalize") {
                                 "finalize"
                             } else if line.contains("cancel") {
@@ -135,7 +125,7 @@ fn serve_socket(
 }
 
 // ---------------------------------------------------------------------------
-// 协调循环：热键门控 + 实时流式 preedit + 回车润色
+// 协调循环：热键门控 + 滚动流式 preedit + 回车润色
 // ---------------------------------------------------------------------------
 
 const FINAL_ID: u64 = u64::MAX;
@@ -154,10 +144,11 @@ enum Session {
 fn coordinate(
     engine: &str,
     hotwords_cli: Option<String>,
+    mut pill: Option<PillOverlay>,
     state: Arc<Mutex<UiState>>,
 ) -> Result<(), String> {
-    println!("[启动] 加载识别引擎…（草稿与终稿均为质量引擎 {engine}，SenseVoice 仅作降级兜底）");
-    let draft = AsyncEngine::spawn("draft", crate::live::build_final)?;
+    println!("[启动] 加载识别引擎…（草稿与终稿均为 {engine}，SenseVoice 仅作降级兜底）");
+    let draft = AsyncEngine::spawn("draft", crate::live::build_draft)?;
     let final_eng = AsyncEngine::spawn("final", crate::live::build_final)?;
     println!("== 识别线程就绪 ==");
 
@@ -186,7 +177,6 @@ fn coordinate(
         post_rules = all;
     }
 
-    // UDS 控制接口（双向）
     let streams = Arc::new(Mutex::new(Vec::<UnixStream>::new()));
     let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<String>();
     serve_socket(Arc::clone(&streams), cmd_tx.clone())?;
@@ -213,10 +203,10 @@ fn coordinate(
         }
     });
 
-    // 节拍：滚动重识别驱动（250ms）
+    // 节拍：滚动重识别驱动 + 药丸动画刷新（100ms）
     let (tick_tx, tick_rx) = crossbeam_channel::bounded::<()>(64);
     std::thread::spawn(move || loop {
-        std::thread::sleep(DRAFT_INTERVAL);
+        std::thread::sleep(Duration::from_millis(100));
         if tick_tx.send(()).is_err() {
             break;
         }
@@ -225,30 +215,24 @@ fn coordinate(
     let (audio_tx, audio_rx) = crossbeam_channel::unbounded::<Vec<f32>>();
 
     let mut session = Session::Idle;
-    let mut mic_on = false;
     let mut session_audio: Vec<f32> = Vec::new();
-    let mut audio_dirty = false; // 上次草稿解码后有新音频
+    let mut pending_draft = String::new();
+    let mut audio_dirty = false;
     let mut draft_inflight = false;
-    let mut final_inflight = false;
     let mut discard_final = false;
+    let mut mic_on = false;
+    let mut final_inflight = false;
 
     loop {
-        // 会话状态映射到 UI 快照
-        {
-            let mut u = state.lock().unwrap();
-            u.phase = match session {
-                Session::Idle => Phase::Idle,
-                Session::Recording => Phase::Recording,
-                Session::Optimizing => Phase::Optimizing,
-            };
-        }
-
         crossbeam_channel::select! {
             recv(hk_rx) -> _ => match session {
                 Session::Idle => {
+                    if let Some(p) = pill.as_ref() {
+                        p.show_at_cursor().map_err(|e| format!("{e}"))?;
+                    }
                     session_audio.clear();
+                    pending_draft.clear();
                     mic.start(audio_tx.clone()).map_err(|e| format!("{e}"))?;
-                    mic_on = true;
                     session = Session::Recording;
                     audio_dirty = true;
                     {
@@ -263,20 +247,17 @@ fn coordinate(
                 }
                 Session::Recording => {
                     // 录音中按热键 = 等效回车（提交润色）
-                    if cmd_tx.send("finalize".into()).is_err() { /* 忽略 */ }
+                    if cmd_tx.send("finalize".into()).is_err() {}
                 }
-                Session::Optimizing => { /* 润色中忽略 */ }
+                Session::Optimizing => {}
             },
             recv(cmd_rx) -> msg => {
                 let Ok(cmd) = msg else {
-                    // 控制接口全部断开（无引擎连接）：会话继续，等重连
                     continue;
                 };
                 match (cmd.as_str(), session) {
                     ("finalize", Session::Recording) => {
-                        mic_on = false;
-                        let _ = mic.stop();
-                        // 收割尾部音频
+                        mic_on_off(&mut mic, false);
                         while let Ok(chunk) = audio_rx.try_recv() {
                             session_audio.extend_from_slice(&chunk);
                         }
@@ -293,16 +274,23 @@ fn coordinate(
                         let req_audio = std::mem::take(&mut session_audio);
                         final_eng.submit(FINAL_ID, req_audio, &hint_final);
                     }
-                    ("finalize", Session::Optimizing) => { /* 已在润色 */ }
-                    ("finalize", Session::Idle) => { /* 无会话 */ }
-                    ("cancel", _) => {
-                        mic_on = false;
-                        let _ = mic.stop();
+                    ("finalize", _) => {}
+                    ("cancel", Session::Optimizing) => {
+                        // 润色中取消：丢弃终稿
+                        discard_final = true;
                         session = Session::Idle;
-                        discard_final = session == Session::Optimizing || discard_final;
-                        if session == Session::Idle {
-                            discard_final = false;
+                        emit(&streams, "cancelled", "");
+                        {
+                            let mut u = state.lock().unwrap();
+                            u.phase = Phase::Idle;
+                            u.hint = "已取消".into();
+                            u.started_at = None;
                         }
+                        println!("✕ 已取消");
+                    }
+                    ("cancel", _) => {
+                        mic_on_off(&mut mic, false);
+                        session = Session::Idle;
                         emit(&streams, "cancelled", "");
                         {
                             let mut u = state.lock().unwrap();
@@ -315,7 +303,7 @@ fn coordinate(
                     }
                     _ => {}
                 }
-            },
+            }
             recv(audio_rx) -> msg => {
                 if mic_on {
                     if let Ok(chunk) = msg {
@@ -324,11 +312,8 @@ fn coordinate(
                         session_audio.extend_from_slice(&chunk);
                         audio_dirty = true;
                     }
-                } else {
-                    // 非录音期到达的音频（竞态尾包）：丢弃
-                    let _ = msg;
                 }
-            },
+            }
             recv(tick_rx) -> _ => {
                 // 滚动重识别：录音中 + 有新音频 + 上一次草稿解码已完成
                 if session == Session::Recording
@@ -340,11 +325,28 @@ fn coordinate(
                     audio_dirty = false;
                     draft.submit(0, session_audio.clone(), &hint_plain);
                 }
+                // 药丸刷新（脉冲/电平/spinner）
+                if let Some(p) = pill.as_ref() {
+                    let level = state.lock().unwrap().level;
+                    let pp = match session {
+                        Session::Idle => PillPhase::Hidden,
+                        Session::Recording => PillPhase::Recording,
+                        Session::Optimizing => PillPhase::Optimizing,
+                    };
+                    if pp == PillPhase::Hidden {
+                        let _ = p.hide();
+                    } else {
+                        let _ = p.update(pp, level);
+                    }
+                }
             }
             recv(draft.res_rx) -> msg => {
                 draft_inflight = false;
                 if let Ok((_id, text, elapsed)) = msg {
-                    // 滚动识别的文本整段替换 preedit（用户接受"删了重替换"）
+                    if session != Session::Recording {
+                        continue; // 会话已结束，丢弃迟到草稿
+                    }
+                    // 多语言幻觉过滤（假名/谚文 = 噪声误识别）
                     let text = post::strip_foreign_scripts(&text);
                     if text.trim().is_empty() {
                         continue;
@@ -357,26 +359,14 @@ fn coordinate(
                         u.hint = "录音中… 回车上屏 · Esc 取消".into();
                     }
                 }
-            },
+            }
             recv(final_eng.res_rx) -> msg => {
                 if let Ok((_id, text, elapsed)) = msg {
-                    final_inflight = false;
-                    let was_discard = discard_final;
                     discard_final = false;
                     session = Session::Idle;
-                    if was_discard {
-                        println!("终稿已随取消丢弃");
-                        {
-                            let mut u = state.lock().unwrap();
-                            u.phase = Phase::Idle;
-                            u.hint = "已取消".into();
-                            u.started_at = None;
-                        }
-                        continue;
-                    }
-                    // 口头标点 + 繁→简 + 防幻觉护栏
-                    let text = post::apply(&post::to_simplified(&text), &post_rules);
-                    let text = post::strip_foreign_scripts(&text);
+                    // 口头标点 + 繁→简 + 多语言过滤 + 防幻觉护栏
+                    let mut text = post::apply(&post::to_simplified(&text), &post_rules);
+                    text = post::strip_foreign_scripts(&text);
                     println!("✓ 上屏：{text}（{elapsed:?}）");
                     emit(&streams, "final", &text);
                     {
@@ -387,9 +377,16 @@ fn coordinate(
                         u.started_at = None;
                     }
                 }
-            },
+            }
         }
-        let _ = (final_inflight, mic_on);
+    }
+}
+
+fn mic_on_off(mic: &mut Box<dyn lvi_core::audio::AudioInput>, on: bool) {
+    if on {
+        let _ = mic; // 启动经 start()；此处预留对称接口
+    } else {
+        let _ = mic.stop();
     }
 }
 

@@ -175,19 +175,10 @@ pub fn run(
         })
         .map_err(|e| format!("线程创建失败: {e}"))?;
 
-    if gui {
-        // eframe 占主线程（ADR-006）；GUI 关闭或协调线程出错即收场。
-        let gui_err = crate::gui::run_overlay(Arc::clone(&state), cmd_tx);
-        let _ = coord.join();
-        match gui_err {
-            Ok(()) => err_rx.try_recv().map(Err).unwrap_or(Ok(())),
-            e => e,
-        }
-    } else {
-        drop(cmd_tx);
-        coord.join().map_err(|_| "协调线程崩溃".to_string())?;
-        err_rx.try_recv().map(Err).unwrap_or(Ok(()))
-    }
+    let _ = gui;
+    drop(cmd_tx);
+    coord.join().map_err(|_| "协调线程崩溃".to_string())?;
+    err_rx.try_recv().map(Err).unwrap_or(Ok(()))
 }
 
 // ---------------------------------------------------------------------------
