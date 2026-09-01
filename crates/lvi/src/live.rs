@@ -219,10 +219,13 @@ fn coordinate(
         println!("  {name}: {}", ok.then(|| "OK").unwrap_or("FAIL"));
     }
 
+    println!("[启动] 加载 VAD…");
     let mut vad = SpeechSegmenter::from_default_assets()
         .ok_or("silero VAD 缺失（~/models/linux-voice-input/silero-vad/）")?;
 
+    println!("[启动] 初始化麦克风…");
     let mut mic: Box<dyn lvi_core::audio::AudioInput> = make_mic()?;
+    println!("[启动] 初始化文本注入…");
     let mut injector = if inject {
         Some(lvi_platform_x11::injector::TextInjectorX11::new()?)
     } else {
@@ -247,6 +250,7 @@ fn coordinate(
         post_rules = all;
     }
 
+    println!("[启动] 注册全局热键…");
     use global_hotkey::{GlobalHotKeyManager, GlobalHotKeyEvent, HotKeyState};
     let manager = GlobalHotKeyManager::new()
         .map_err(|e| format!("热键管理器失败（需 X11 会话）: {e}"))?;
