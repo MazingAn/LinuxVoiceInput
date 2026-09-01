@@ -381,12 +381,15 @@ fn coordinate(
                     if text.trim().is_empty() {
                         continue;
                     }
-                    println!("  preedit⟳ 「{text}」（{elapsed:?}）");
-                    emit(&streams, "partial", &text);
-                    {
-                        let mut u = state.lock().unwrap();
-                        u.draft = text.clone();
-                        u.hint = "录音中… 回车上屏 · Esc 取消".into();
+                    // preedit 单调增长：识别文本只会变长不会缩短（防止闪烁）
+                    if text.chars().count() >= pending_draft.chars().count() {
+                        println!("  preedit⟳ 「{text}」（{elapsed:?}）");
+                        emit(&streams, "partial", &text);
+                        {
+                            let mut u = state.lock().unwrap();
+                            u.draft = text.clone();
+                            u.hint = "录音中… 回车上屏 · Esc 取消".into();
+                        }
                     }
                 }
             }
