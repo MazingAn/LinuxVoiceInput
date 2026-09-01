@@ -32,6 +32,20 @@ pub fn default_rules() -> Vec<Rule> {
         .collect()
 }
 
+/// 清理多语言幻觉：中文输入法场景下，假名/谚文几乎必然是
+/// 非语音段（呼吸、噪声、短音）被多语言引擎误识别的产物。
+/// 实测案例：短促「喂喂」被识别为「う」「え」「어」。
+pub fn strip_foreign_scripts(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            let u = *c as u32;
+            let hangul = (0xAC00..=0xD7AF).contains(&u) || (0x1100..=0x11FF).contains(&u);
+            let kana = (0x3040..=0x30FF).contains(&u) || (0x31F0..=0x31FF).contains(&u);
+            !hangul && !kana
+        })
+        .collect()
+}
+
 /// 繁→简统一（Qwen3 终稿偶发输出繁体，实测「開放時間：早上九點」）。
 pub fn to_simplified(text: &str) -> String {
     fast2s::convert(text)
@@ -83,6 +97,13 @@ mod tests {
     fn 无指令文本原样() {
         let rules = default_rules();
         assert_eq!(apply("正常的一句话", &rules), "正常的一句话");
+    }
+
+    #[test]
+    fn 假名谚文被清除而中文保留() {
+        assert_eq!(strip_foreign_scripts("嗯어嗯嗯う喂"), "嗯嗯嗯喂");
+        assert_eq!(strip_foreign_scripts("え？为什么"), "？为什么");
+        assert_eq!(strip_foreign_scripts("正常中文hello123"), "正常中文hello123");
     }
 
     #[test]

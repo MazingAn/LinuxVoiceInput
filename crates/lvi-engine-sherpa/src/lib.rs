@@ -55,7 +55,7 @@ impl SenseVoiceProvider {
         let mut config = OfflineRecognizerConfig::default();
         config.model_config.sense_voice = OfflineSenseVoiceModelConfig {
             model: Some(model_dir.join("model.int8.onnx").display().to_string()),
-            language: Some("auto".into()),
+            language: Some(std::env::var("LVI_LANG").unwrap_or_else(|_| "zh".into())),
             use_itn: true,
         };
         config.model_config.tokens = Some(model_dir.join("tokens.txt").display().to_string());

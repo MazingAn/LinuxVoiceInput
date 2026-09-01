@@ -265,7 +265,9 @@ fn coordinate(
                         }
                         drop_drafts_below = None;
                     }
-                    if !text.is_empty() {
+                    // 多语言幻觉过滤（假名/谚文 = 噪声误识别）
+                    let text = post::strip_foreign_scripts(&text);
+                    if !text.trim().is_empty() {
                         pending_draft.push_str(&text);
                         last_result = Some(Instant::now());
                         println!("  preedit+ 「{text}」（{elapsed:?}）");
@@ -283,6 +285,7 @@ fn coordinate(
                     optimizing = false;
                     // 口头标点后处理 + 繁→简统一 + 防幻觉护栏
                     let text = post::apply(&post::to_simplified(&text), &post_rules);
+                    let text = post::strip_foreign_scripts(&text);
                     let final_text = if !pending_draft.is_empty()
                         && text.chars().count() * 2 < pending_draft.chars().count()
                     {
