@@ -1,13 +1,16 @@
-//! # lvi-engine-sherpa —— L0 进程内识别插件（ADR-001）
+//! # lvi-engine-sherpa —— 进程内识别引擎（sherpa-onnx）
 //!
-//! - [`SenseVoiceProvider`]：CPU 实时兜底（RTF 0.018 实测，ADR-009 增补）
-//! - [`Qwen3Provider`]：主引擎，hotwords 词表通道（ADR-002 增补）；
-//!   热词变更需重建识别器，按最近一次热词串缓存
-//! - [`SpeechSegmenter`]：silero VAD 分段（512 样本窗口，ADR-012 伪流式）
-//! - [`read_wav_16k`]：读 wav 并线性重采样至 16kHz mono
+//! [`AsrProvider`](lvi_core::asr::AsrProvider) 端口的进程内实现。
+//! 端口约定与 sidecar / HTTP 端点等替代实现见 lvi-core::asr。
 //!
-//! 注意：sherpa-onnx 句柄非 Send——provider 在单线程内使用（当前同步 trait
-//! 语义，见 lvi-core::asr）；迁移异步/sidecar 时包一层专属线程。
+//! - [`SenseVoiceProvider`]：CPU 实时兜底（实测 RTF 0.018）
+//! - [`Qwen3Provider`]：主引擎，热词词表偏置；热词变更需重建识别器，
+//!   按最近一次热词串缓存
+//! - [`SpeechSegmenter`]：silero VAD 分段（512 样本窗口）
+//! - [`read_wav_16k`]：读 wav 并重采样至 16kHz mono
+//!
+//! 注意：sherpa-onnx 句柄非 Send——provider 必须在单线程内使用；
+//! 迁移 sidecar/异步时包一层专属线程。
 
 use lvi_core::asr::{AsrError, AsrProvider, ProviderDescriptor, TranscribeRequest, TranscribeResult};
 use lvi_core::audio::TARGET_SR;
@@ -38,18 +41,18 @@ fn transcribe_now(
 }
 
 fn smoke_samples() -> Vec<f32> {
-    // 1 秒静音：冒烟预检（终审 P0-4）足以触发引擎完整执行路径。
+    // 1 秒静音：足以触发引擎完整执行路径。
     vec![0.0; TARGET_SR as usize]
 }
 
-/// SenseVoice 兜底引擎（无 context 通道；ADR-008 增补补偿路径在路由层）。
+/// SenseVoice 兜底引擎（无 context 通道，注入通道缺失由调用方降级）。
 pub struct SenseVoiceProvider {
     recognizer: OfflineRecognizer,
     desc: ProviderDescriptor,
 }
 
 impl SenseVoiceProvider {
-    /// `model_dir` 含 model.int8.onnx 与 tokens.txt（ADR-007 存储布局）。
+    /// `model_dir` 含 model.int8.onnx 与 tokens.txt。
     pub fn new(model_dir: &Path, num_threads: i32) -> Result<Self, AsrError> {
         let mut config = OfflineRecognizerConfig::default();
         config.model_config.sense_voice = OfflineSenseVoiceModelConfig {
@@ -95,7 +98,7 @@ impl AsrProvider for SenseVoiceProvider {
     }
 }
 
-/// Qwen3-ASR 主引擎。hotwords 经词表通道注入（ADR-002 增补）；热词变更需
+/// Qwen3-ASR 主引擎。hotwords 经词表通道注入；热词变更需
 /// 重建识别器，按最近一次热词串缓存（听写会话内热词集通常稳定）。
 pub struct Qwen3Provider {
     model_dir: PathBuf,
@@ -181,7 +184,7 @@ impl AsrProvider for Qwen3Provider {
     }
 }
 
-/// 资产根目录（ADR-007 增补：~/models/linux-voice-input/）。
+/// 模型资产根目录：~/models/linux-voice-input/。
 pub fn assets_root() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     Path::new(&home).join("models").join("linux-voice-input")
@@ -199,7 +202,7 @@ pub fn resample_to_16k(samples: &[f32], sr: u32) -> Vec<f32> {
     lvi_core::audio::resample_to_16k(samples, sr)
 }
 
-/// silero VAD 语音分段器（ADR-012 伪流式分段）。`push` 接受任意长度样本，
+/// silero VAD 语音分段器。`push` 接受任意长度样本，
 /// 返回凑满的完整语音段；`flush` 收尾。仅 16kHz 输入。
 pub struct SpeechSegmenter {
     vad: VoiceActivityDetector,
@@ -211,7 +214,7 @@ pub struct SpeechSegmenter {
 }
 
 /// 连续说话的强制切段上限（实测 max_speech_duration 在本版本不生效，
-/// 连续 19s 无停顿语音只出一段——草稿必须按时到达，ADR-012 实时性）。
+/// 连续 19s 无停顿语音只出一段——草稿必须按时到达）。
 /// 环境变量 LVI_FORCE_SPLIT_SECS 可覆盖（夜间参数扫描用）；
 /// 只读一次并钳制下限 1s，防止 0/负值把分段语义破坏成 32ms 碎片。
 fn force_split_samples() -> usize {

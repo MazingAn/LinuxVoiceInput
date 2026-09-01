@@ -1,10 +1,10 @@
 //! 第 0/0.5 步技术验证（README 实施路线）：
 //! - engine=sensevoice：sherpa-onnx + SenseVoice int8，CPU 链路（第 0 步，已通过）
 //! - engine=qwen3：sherpa-onnx + Qwen3-ASR 0.6B int8，实测延迟；可选 hotwords 验证
-//!   嵌入式热词偏置通道（第 0.5 步疑点，ADR-002/008/009）
+//!   嵌入式热词偏置通道（技术验证）
 //!
 //! 用法：lvi-spike [--engine sensevoice|qwen3] [--hotwords 词1,词2] <wav>
-//! 模型目录默认 ~/models/linux-voice-input/<id>/<version>（ADR-007 存储布局）。
+//! 模型目录默认 ~/models/linux-voice-input/<id>/<version>。
 
 use std::time::Instant;
 

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""LinuxVoiceInput 的 IBus 引擎薄壳（Roadmap M1，ADR-013）。
+"""LinuxVoiceInput 的 IBus 引擎薄壳。
 
 职责仅为三件事的翻译层：
-- 引擎激活 → 连接 lvi daemon 控制接口（UDS/JSON）
+- 引擎激活 → 连接 lvi daemon 控制接口（UDS/JSON，协议见 README）
 - daemon Partial 事件 → update_preedit_text（光标处内联流式草稿）
 - daemon Final 事件 → commit_text（框架保证光标落点）
 
-不做识别、不做状态管理。日志：/tmp/lvi-ibus-engine.log
+不做识别、不做状态管理。换输入法框架（fcitx5 等）= 按同一 socket 协议
+另写平级薄壳，daemon 侧零改动。日志：/tmp/lvi-ibus-engine.log
 """
 import gi
 import json
@@ -169,7 +170,7 @@ class Engine(IBus.Engine):
         # 只处理按下，release 直接放行（否则回车一次触发两条 finalize）
         if state & IBus.ModifierType.RELEASE_MASK:
             return False
-        # 输入法标准交互（ADR-012 语义，IBus 原生按键拦截）：
+        # 输入法标准交互（IBus 原生按键拦截）：
         # 录音会话中：回车=提交润色，Esc=取消；其余按键原样放行。
         if self.session_active:
             if keyval in (0xFF0D, 0xFF8D):  # Return / KP_Enter

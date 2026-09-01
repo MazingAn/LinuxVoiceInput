@@ -1,10 +1,14 @@
-//! AudioInput 端口与音频基础设施（ADR-003 / ADR-011）。
+//! AudioInput 端口与音频基础设施。
 //!
-//! - 实时铁律（ADR-003）：cpal 回调线程只做「写无锁 SPSC 环形缓冲」，
-//!   不分配 / 不加锁 / 无系统调用；重采样、混音、VAD 全部在消费线程。
-//! - 环形缓冲溢出策略：丢弃最新样本并计数（听写场景新语音优先），
-//!   溢出计数对外可观测。
+//! - 实时铁律：采集回调路径只做「写无锁 SPSC 环形缓冲」，不分配 / 不加锁 /
+//!   无系统调用；重采样、混音、VAD 全部在消费线程。
+//! - 环形缓冲溢出策略：丢弃最新样本并计数（听写场景新语音优先）。
 //! - 共享工具：[`resample_to_16k`] 线性重采样（引擎与采集适配共用）。
+//!
+//! 发行版适配：本端口只约定「交付 16kHz mono 分块」这一件事。
+//! PipeWire 与 PulseAudio 都兼容 libpulse 客户端 API，故当前
+//! lvi-platform-x11 的 MicInput 走 libpulse 即覆盖主流发行版；
+//! 无声音服务的最小系统可另写 ALSA 直连实现，调用方不感知。
 
 use serde::{Deserialize, Serialize};
 use crossbeam_channel::Sender;
@@ -29,7 +33,7 @@ impl core::fmt::Display for AudioError {
     }
 }
 
-/// 采集溢出计数（ADR-003：可观测性要求）。
+/// 采集溢出计数（可观测性：丢样本应可见而非无声）。
 #[derive(Debug, Default)]
 pub struct OverflowCounter(pub Arc<std::sync::atomic::AtomicU64>);
 
@@ -46,9 +50,11 @@ impl OverflowCounter {
     }
 }
 
-/// AudioInput 端口（ADR-011）：平台适配实现。
-/// 实现方保证：回调线程只写 SPSC 环形缓冲；转换后的 16kHz mono 分块经
-/// `tx` 交付（每块约 1024 样本）。`stop` 后 `tx` 关闭。
+/// AudioInput 端口：采集实现的可替换边界。
+/// 实现方保证：16kHz mono 分块经 `tx` 交付（每块约 1024 样本），
+/// 回调路径只写 SPSC 环形缓冲，`stop` 后不再交付。
+/// `is_alive` 必须如实上报后台线程状态——协调方据此在设备失效时
+/// 结束会话，而不是留下一个永远不出音频的假录音。
 pub trait AudioInput {
     fn start(&mut self, tx: Sender<Vec<f32>>) -> Result<(), AudioError>;
     fn stop(&mut self) -> Result<(), AudioError>;
@@ -60,7 +66,7 @@ pub trait AudioInput {
     }
 }
 
-/// 任意采样率/声道到 16kHz mono 的线性转换（消费线程专用，禁入 RT 线程）。
+/// 任意采样率/声道到 16kHz mono 的线性转换（消费线程专用，禁入实时回调）。
 pub fn to_target_mono(samples: &[f32], channels: u16, sr: u32) -> Vec<f32> {
     if samples.is_empty() {
         return Vec::new();

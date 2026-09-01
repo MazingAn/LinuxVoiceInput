@@ -1,12 +1,13 @@
-//! # lvi-core —— 领域核心（ADR-001）
+//! # lvi-core —— 领域核心
 //!
 //! 库优先拓扑：全部领域逻辑位于本 crate，GUI/CLI/平台层只是薄壳。
-//! 铁律：本 crate 禁止依赖 GUI 与平台 crate（依赖方向由 workspace 拓扑保证）。
+//! 本 crate 禁止依赖 GUI 与平台 crate（依赖方向由 workspace 拓扑保证）。
 //!
-//! 模块与 ADR 的对应关系：
-//! - [`asr`]：AsrProvider 端口、路由与降级链（ADR-001 / ADR-002 / ADR-009 / ADR-012）
-//! - [`session`]：状态机与事件语义（ADR-004 / ADR-005 / ADR-012）
-//! - [`audio`]：AudioInput 端口与音频基础设施（ADR-003 / ADR-011）
+//! 接口隔离：核心只面向下列端口编程，发行版/桌面/引擎差异全部挡在
+//! 外层适配 crate——换声音服务、换显示服务、换识别引擎都不触碰核心：
+//! - [`asr`]：AsrProvider 端口（进程内插件 / sidecar / HTTP 端点皆可实现）
+//! - [`audio`]：AudioInput 端口（libpulse / ALSA 直连皆可实现）
+//! - [`session`]：听写会话状态机（纯逻辑，无 I/O）
 //! - [`post`]：文本后处理（口头标点 / 幻觉过滤 / 繁简统一）
 
 pub mod asr;

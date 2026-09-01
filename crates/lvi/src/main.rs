@@ -1,9 +1,10 @@
-//! # lvi —— 应用壳（ADR-001）
+//! # lvi —— 应用壳
 //!
-//! 薄壳：组装 lvi-core 与平台/引擎实现。当前子命令：
-//! - `dictate`：headless 伪流式听写演示（ADR-012 全流程：分段→草稿→提交→
-//!   整体优化→替换），用于无 GUI 增量的端到端验证
-//! - 麦克风采集/热键/悬浮窗/托盘：待系统依赖与后续增量（见 README 实施路线）
+//! 薄壳：组装 lvi-core 与平台/引擎实现。子命令：
+//! - `daemon`：常驻语音输入服务（配合 IBus 引擎，主推形态）
+//! - `live`：过渡形态的独立听写
+//! - `mic-test`：3 秒采集诊断
+//! - `dictate`：headless 离线听写演示（分段→草稿→提交→整体优化→替换）
 
 use lvi_core::asr::{AsrProvider, AsrRouter, TranscribeRequest};
 use lvi_core::session::{Command, InputEvent, Mode, SessionMachine, SessionState};
@@ -96,7 +97,7 @@ fn dictate(args: Vec<String>) {
         std::process::exit(2);
     };
 
-    // ---- 降级链组装（ADR-009）：主引擎在前，兜底在后，缺失自动跳过 ----
+    // ---- 降级链：主引擎在前，兜底在后，缺失自动跳过 ----
     let mut providers: Vec<Box<dyn AsrProvider>> = Vec::new();
     match engine.as_str() {
         "qwen3" => {
@@ -118,17 +119,17 @@ fn dictate(args: Vec<String>) {
         }
     }
     if providers.is_empty() {
-        eprintln!("无可用引擎：请先按 ADR-007 布局放置模型到 ~/models/linux-voice-input/");
+        eprintln!("无可用引擎：请把模型放置到 ~/models/linux-voice-input/（见 README「模型准备」）");
         std::process::exit(1);
     }
     let router = AsrRouter::new(providers);
 
-    println!("== 冒烟预检（ADR-009 终审 P0-4）==");
+    println!("== 冒烟预检 ==");
     for (id, r) in router.preflight() {
         println!("  {id}: {}", r.is_ok().then(|| "OK").unwrap_or("FAIL"));
     }
 
-    // ---- 状态机（ADR-004/005/012）：命令在这里被"执行"（headless 打印即注入）----
+    // ---- 状态机：命令在这里被"执行"（headless 打印即注入）----
     let mut machine = SessionMachine::new(Mode::Toggle);
     let execute = |cmds: &[Command], draft_len: &mut usize| {
         for c in cmds {

@@ -1,13 +1,13 @@
-//! 听写会话状态机（ADR-004 / ADR-005 / ADR-012）。
+//! 听写会话状态机。
 //!
 //! 纯逻辑：`SessionMachine::step` 消费 [`InputEvent`] 产出 [`Command`]，
-//! 不持有 I/O、不含时钟——协调线程把它接在事件总线之后（ADR-004 唯一状态拥有者）。
+//! 不持有 I/O、不含时钟——协调线程把它接在事件总线之后，是唯一状态拥有者。
 //!
-//! 流式主路径（ADR-012）：
+//! 流式主路径：
 //! `Idle →(热键按下) Recording(StreamingDraft) →(回车/热键再按/PTT松开) Optimizing
 //!   →(优化结果) Idle+替换`；ESC 取消并清稿；VAD 静音不结束会话。
 //! PTT / Toggle 双迁移表差异仅两行：PTT 的 `HotkeyUp` 提交；Toggle 的第二次
-//! `HotkeyDown` 提交。接续队列深度 1（ADR-005 增补）。
+//! `HotkeyDown` 提交。接续队列深度 1。
 
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +24,7 @@ pub enum SessionState {
     Idle,
     /// 流式草稿进行中，`draft` 为已上屏草稿累计。
     Recording { draft: String },
-    /// 已提交，整体优化中（ADR-012）。
+    /// 已提交，整体优化中。
     Optimizing { draft: String },
 }
 
@@ -32,7 +32,7 @@ pub enum SessionState {
 pub enum InputEvent {
     HotkeyDown,
     HotkeyUp,
-    /// 回车提交（听写期间动态抓键，ADR-012）；与热键再按等效。
+    /// 回车提交（听写期间由输入法拦截回车产生）；与热键再按等效。
     Commit,
     Cancel,
     /// 伪/真流式：一个语音段的识别草稿到达。
@@ -47,7 +47,7 @@ pub enum Command {
     StopCapture,
     /// 草稿增量上屏（流式注入）。
     AppendDraft { text: String },
-    /// 用最终文本替换当前草稿（注入器负责退格清除，ADR-012 主模式 A）。
+    /// 用最终文本替换当前草稿（注入器负责退格清除旧稿）。
     ReplaceDraft { draft: String, final_text: String },
     /// 取消：清除已上屏草稿（ESC）。
     ClearDraft { draft: String },
@@ -59,7 +59,7 @@ pub enum Command {
 pub struct SessionMachine {
     mode: Mode,
     state: SessionState,
-    /// 接续队列（深度 1，ADR-005）：Optimizing 期间的热键按下记为待启动。
+    /// 接续队列（深度 1）：Optimizing 期间的热键按下记为待启动。
     pending_start: bool,
 }
 
@@ -93,7 +93,7 @@ impl SessionMachine {
                 vec![Command::AppendDraft { text }]
             }
 
-            // Recording → 提交：Toggle=再按/回车；PTT=松开/回车（ADR-005 增补表）
+            // Recording → 提交：Toggle=再按/回车；PTT=松开/回车
             (rec @ SessionState::Recording { .. }, Mode::Toggle, InputEvent::HotkeyDown)
             | (rec @ SessionState::Recording { .. }, _, InputEvent::Commit) => {
                 let SessionState::Recording { draft } = rec else { unreachable!() };
@@ -106,7 +106,7 @@ impl SessionMachine {
                 vec![Command::StopCapture, Command::RunOptimization]
             }
             (SessionState::Recording { draft }, _, InputEvent::HotkeyUp) => {
-                let _ = draft; // Toggle 模式松开忽略（ADR-005）
+                let _ = draft; // Toggle 模式松开忽略
                 vec![]
             }
 

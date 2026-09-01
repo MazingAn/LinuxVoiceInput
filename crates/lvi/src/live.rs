@@ -1,16 +1,9 @@
-//! `lvi live`：真实麦克风 + 全局热键 + 文本注入 + 悬浮窗。
+//! `lvi live`：过渡形态的独立听写（真实麦克风 + 全局热键 + 文本注入）。
+//! 主推路径是 `lvi daemon` + IBus 引擎；本模式保留用于无 IBus 环境与诊断。
 //!
-//! 架构落位（ADR-003/004/006/011/012）：
-//! - 音频：cpal（feature `mic`，RT 回调只写 SPSC 环形缓冲）
-//! - 热键：global-hotkey（XGrabKey，Ctrl+Alt+Space，Toggle 语义）
-//! - 注入：TextInjectorX11（剪贴板粘贴通道，绕开输入法组合态）
-//! - GUI：egui 悬浮窗只渲染状态快照；跟随光标出现；✕ 可取消
-//! - **识别全部异步化（ADR-004：推理不阻塞协调线程）**：草稿线程挂最快引擎
-//!   （SenseVoice），终稿线程挂质量引擎（Qwen3+热词）；协调循环只收发事件，
-//!   热键与 GUI 永不因推理而卡顿
-//!
-//! 交互（ADR-012 Toggle）：热键/GUI 按钮开始 → 草稿按段上屏（强制切段 ≤3s）→
-//! 再按提交 → 终稿替换；GUI ✕ 取消（清稿）。
+//! - 识别全部异步化：草稿线程挂最快引擎，终稿线程挂质量引擎；协调循环
+//!   只收发事件，永不因推理卡顿
+//! - 热键：global-hotkey（Ctrl+Alt+Space，Toggle 语义）；注入走剪贴板粘贴
 
 use lvi_core::asr::{AsrProvider, ContextHint, TranscribeRequest};
 use lvi_core::session::{Command, InputEvent, Mode, SessionMachine};
@@ -20,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------------------
-// UI 状态快照（ADR-004：GUI 只是观察者）
+// UI 状态快照（GUI 只是观察者）
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,7 +42,7 @@ pub enum UiCmd {
 }
 
 // ---------------------------------------------------------------------------
-// 异步识别引擎：专属线程 + 请求/结果通道（ADR-004 推理离协调线程）
+// 异步识别引擎：专属线程 + 请求/结果通道（推理离协调线程）
 // ---------------------------------------------------------------------------
 
 pub(crate) struct AsyncEngine {
@@ -196,7 +189,7 @@ pub fn run(
 
 // ---------------------------------------------------------------------------
 // 注入 actor：专属线程持有 enigo（非 Send），初始化超时即降级为仅打印
-// （ADR-004/011；实测 enigo 初始化可能永久阻塞在 X11 应答上，不能拖死启动）
+// （实测 enigo 初始化可能永久阻塞在 X11 应答上，不能拖死启动）
 // ---------------------------------------------------------------------------
 
 #[derive(Debug)]
@@ -261,7 +254,7 @@ impl InjectorActor {
 }
 
 // ---------------------------------------------------------------------------
-// 协调循环（ADR-004：唯一状态拥有者，运行于专属线程，永不被推理阻塞）
+// 协调循环（唯一状态拥有者，运行于专属线程，永不被推理阻塞）
 // ---------------------------------------------------------------------------
 
 // 会话内请求 id：草稿段从 0 递增；终稿固定 u64::MAX。
@@ -525,7 +518,7 @@ fn handle_cmd(
             }
             Command::RunOptimization => {
                 // 终稿请求已在 StopCapture 时经异步终稿线程提交；此命令为
-                // 状态机兼容保留（ADR-005 原语义），此处无事可做。
+                // 状态机兼容保留，此处无事可做。
             }
         }
     }
@@ -540,7 +533,7 @@ fn current_draft(machine: &SessionMachine) -> String {
     }
 }
 
-/// 3 秒采集诊断：验证麦克风→SPSC→转换→交付全链路（ADR-003）。
+/// 3 秒采集诊断：验证麦克风→转换→交付全链路。
 pub fn mic_test() -> Result<(), String> {
     use std::time::{Duration, Instant};
     let mut mic = make_mic()?;
@@ -582,8 +575,8 @@ fn mic_impl() -> Result<Box<dyn lvi_core::audio::AudioInput>, String> {
 #[cfg(not(feature = "mic"))]
 fn mic_impl() -> Result<Box<dyn lvi_core::audio::AudioInput>, String> {
     Err(
-        "live 模式需要麦克风库采集（cpal，ADR-003/011）。构建方法：\n  \
-         sudo apt install -y libasound2-dev pkg-config\n  \
+        "live 模式需要麦克风采集（libpulse）。构建方法：\n  \
+         sudo apt install -y libpulse-dev pkg-config\n  \
          cargo build --release --features mic"
             .to_string(),
     )

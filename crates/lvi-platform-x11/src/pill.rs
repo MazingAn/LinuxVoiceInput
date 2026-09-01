@@ -1,4 +1,4 @@
-//! 药丸状态组件（ADR-013：输入法形态的顶层组件，非窗口级 GUI）。
+//! 药丸状态组件：输入法形态的顶层组件，非窗口级 GUI。
 //!
 //! 实现：X11 **override-redirect** 组件 + tiny-skia 软渲染 + XPutImage 上屏。
 //! - override_redirect：窗口管理器完全不管理——永不夺焦点、永不被压栈，

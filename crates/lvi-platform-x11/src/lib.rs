@@ -1,14 +1,20 @@
-//! # lvi-platform-x11 —— Linux 桌面适配器（ADR-011）
+//! # lvi-platform-x11 —— Linux 桌面适配层
 //!
-//! 只做机制，不含策略。当前实现：
-//! - [`injector::TextInjectorX11`]：文本注入（enigo x11rb 纯 Rust XTest 路径，
-//!   无 GTK / libxdo）。草稿增量模拟按键；替换退格清稿 + 最终文本；
-//!   diff 为零跳过（ADR-012 主模式 A + 增强 C）。
-//! - `mic`（feature 门控）：[`mic::MicInput`] —— cpal 库路线采集（ADR-003/011）：
-//!   RT 回调只写无锁 SPSC 环形缓冲，消费线程做混音/重采样并交付 16kHz mono 分块。
-//!   编译要求 libasound2-dev + pkg-config。
-//! - cursor：全局光标位置查询（悬浮窗跟随光标）
-//! - ContextSource / HotkeySource / TrayFront 随一期增量落位。
+//! 只做机制，不含策略。这一层是「发行版 / 桌面环境差异」的隔离边界：
+//! 核心与 daemon 只依赖 lvi-core 的端口，换桌面环境 = 换本层的实现，
+//! 核心代码零改动。
+//!
+//! 当前实现（X11 会话）：
+//! - [`injector::TextInjectorX11`]：文本注入。x11rb 纯 Rust XTest，
+//!   不依赖 enigo/xdotool（enigo 在部分会话 keymap 初始化会失败/阻塞）；
+//!   内容走剪贴板粘贴，绕开输入法组合态
+//! - [`mic::MicInput`]（feature `mic`）：libpulse 客户端 API 采集——
+//!   PipeWire 与 PulseAudio 都兼容该 API，主流发行版开箱即用
+//! - [`pill::PillOverlay`]：override-redirect 药丸状态窗（永不夺焦点）
+//! - cursor / wm：全局光标查询、非激活窗口 hint
+//!
+//! Wayland 预留：端口不变，另写平级实现——注入改输入法协议 /
+//! virtual-keyboard，全局热键改 compositor 协议，preedit 仍走 IBus。
 
 pub mod cursor;
 pub mod pill;

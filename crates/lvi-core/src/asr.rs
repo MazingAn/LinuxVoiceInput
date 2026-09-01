@@ -1,23 +1,25 @@
-//! AsrProvider 端口、路由与降级链。
+//! AsrProvider 端口：识别引擎的可替换边界。
 //!
-//! - 三级等价开放：L0 进程内插件 / L1 sidecar（预留）/ L2 OpenAI 兼容端点（ADR-001/002）
-//! - 能力协商：hotwords / context 段落由 `ProviderDescriptor` 声明（ADR-002 增补：
-//!   嵌入式引擎仅 hotwords 词表，自然语言段落仅 L2 端点）
-//! - 降级链：按链序逐个尝试，失败自动落到下一跳（ADR-009）；冒烟预检即
-//!   `health_check`（终审 P0-4）
+//! 一个端口对应三类发行环境下的实现方式：
+//! - 进程内插件（当前，`lvi-engine-sherpa`）：模型在本地，零网络依赖
+//! - sidecar 子进程（预留）：引擎崩溃不拖垮宿主；请求/结果类型已可序列化，
+//!   迁移时以消息为界即可
+//! - HTTP 端点（预留）：远程 GPU / 本地装不下模型的精简发行版的出路
 //!
-//! 约定：音频一律 16kHz mono f32。当前 trait 为同步语义（协调线程外调用）；
-//! 迁移 sidecar/异步时以消息可序列化类型为界（ADR-001 增补，终审 P0-2）。
+//! 能力协商：引擎经 `ProviderDescriptor` 声明自己支持的通道
+//! （hotwords 词表 / 自然语言段落），调用方据此降级注入方式，不做硬依赖。
+//!
+//! 约定：音频一律 16kHz mono f32；同步语义（调用方在专属线程内使用）。
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// 上下文提示（ADR-008/010：由热区 L0 组装产出）。
+/// 上下文提示：由上下文组装方产出，识别端按自身能力取用。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ContextHint {
     /// 词表模式：嵌入式引擎经 hotwords 通道注入。
     pub hotwords: Vec<String>,
-    /// 自然语言段落模式：仅支持 context/system 通道的引擎使用（L2 端点）。
+    /// 自然语言段落模式：仅支持 context/system 通道的引擎使用（如 HTTP 端点）。
     pub paragraph: Option<String>,
 }
 
@@ -35,13 +37,13 @@ pub struct TranscribeResult {
     pub elapsed: Duration,
 }
 
-/// 能力声明：路由与 L0 组装模式选择的依据（ADR-011 能力协商原则）。
+/// 能力声明：路由与注入模式选择的依据。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderDescriptor {
     pub id: String,
     pub supports_hotwords: bool,
     pub supports_context_paragraph: bool,
-    /// 实测典型 RTF，用于路由预计耗时（ADR-009 增补基线表）。
+    /// 实测典型 RTF（实时率），供路由预估耗时。
     pub typical_rtf: f32,
 }
 
@@ -64,12 +66,12 @@ impl core::fmt::Display for AsrError {
 
 pub trait AsrProvider {
     fn descriptor(&self) -> ProviderDescriptor;
-    /// 录音前冒烟预检（终审 P0-4）：验证引擎可运行（含显存可用性）。
+    /// 录音前冒烟预检：验证引擎可运行（模型在、内存/显存可用）。
     fn health_check(&self) -> Result<(), AsrError>;
     fn transcribe(&self, req: &TranscribeRequest) -> Result<TranscribeResult, AsrError>;
 }
 
-/// 静态降级链路由器（ADR-009）：按链序尝试，单跳失败自动落到下一跳。
+/// 静态降级链：按链序尝试，单跳失败自动落到下一跳。
 pub struct AsrRouter {
     chain: Vec<Box<dyn AsrProvider>>,
 }
@@ -83,7 +85,7 @@ impl AsrRouter {
         self.chain.iter().map(|p| p.descriptor()).collect()
     }
 
-    /// 全链冒烟预检，返回 (provider_id, 结果)。启动时调用（ADR-007 预热/ADR-009）。
+    /// 全链冒烟预检，返回 (provider_id, 结果)。启动时调用。
     pub fn preflight(&self) -> Vec<(String, Result<(), AsrError>)> {
         self.chain
             .iter()

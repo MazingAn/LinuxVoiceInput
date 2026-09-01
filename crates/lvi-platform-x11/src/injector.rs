@@ -1,9 +1,9 @@
-//! 文本注入（ADR-011 TextInjector 端口的 X11 适配）。
+//! TextInjector 端口的 X11 实现：x11rb 纯 Rust XTest。
 //!
-//! 实现：x11rb 纯 Rust XTest（不依赖 enigo/xdotool/libxdo——enigo 在部分
-//! 会话中 keymap 初始化会失败/阻塞，而本注入通道只需要三个按键）。
-//! 策略：**一律剪贴板粘贴**（xclip 写 + Ctrl+V），不经过输入法组合态；
-//! 退格用 XTest BackSpace。非线程安全：统一在注入线程执行（ADR-004）。
+//! 不用 enigo/xdotool/libxdo：enigo 在部分会话 keymap 初始化会失败/阻塞，
+//! 而本注入通道只需要 Ctrl+V / BackSpace 三个键。
+//! 策略：一律剪贴板粘贴（xclip 写 + Ctrl+V），不经过输入法组合态；
+//! 退格用 XTest BackSpace。非线程安全：统一在注入线程执行。
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -132,7 +132,7 @@ impl TextInjectorX11 {
         self.ctrl_v()
     }
 
-    /// 用最终文本替换当前草稿；diff 为零时跳过（ADR-012 增强 C）。
+    /// 用最终文本替换当前草稿；diff 为零时跳过，避免无谓的清稿闪屏。
     pub fn replace_draft(&mut self, draft: &str, final_text: &str) -> Result<(), String> {
         if draft == final_text {
             return Ok(());
