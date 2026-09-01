@@ -53,10 +53,18 @@ pub trait AudioInput {
     fn start(&mut self, tx: Sender<Vec<f32>>) -> Result<(), AudioError>;
     fn stop(&mut self) -> Result<(), AudioError>;
     fn overflow(&self) -> u64;
+    /// 采集线程是否存活。默认 true：无后台线程的实现恒可用。
+    /// 采集线程意外死亡（设备拔出等）时返回 false，协调方据此结束会话。
+    fn is_alive(&self) -> bool {
+        true
+    }
 }
 
 /// 任意采样率/声道到 16kHz mono 的线性转换（消费线程专用，禁入 RT 线程）。
 pub fn to_target_mono(samples: &[f32], channels: u16, sr: u32) -> Vec<f32> {
+    if samples.is_empty() {
+        return Vec::new();
+    }
     let mono: Vec<f32> = if channels <= 1 {
         samples.to_vec()
     } else {
@@ -66,6 +74,10 @@ pub fn to_target_mono(samples: &[f32], channels: u16, sr: u32) -> Vec<f32> {
             .map(|frame| frame.iter().sum::<f32>() / ch as f32)
             .collect()
     };
+    // 未知采样率不重采样（原样返回），避免 sr=0 时除零式发散
+    if sr == 0 {
+        return mono;
+    }
     resample_to_16k(&mono, sr)
 }
 
@@ -122,5 +134,18 @@ mod tests {
         let out = to_target_mono(&s, 1, 48_000);
         assert_eq!(out.len(), 1024);
         assert!(out.iter().all(|&x| (x - 0.25).abs() < 1e-6));
+    }
+
+    #[test]
+    fn 畸形参数不panic() {
+        // sr=0（未知采样率）：混音后原样返回，不发散
+        // （3 个样本按立体声成帧 [0.5,-0.5]→0.0，尾样本不成帧丢弃）
+        let out = to_target_mono(&[0.5, -0.5, 0.5], 2, 0);
+        assert_eq!(out, vec![0.0]);
+        // channels=0：按单声道透传，不触发 chunks_exact(0) panic
+        let out = to_target_mono(&[0.25, 0.75], 0, 16_000);
+        assert_eq!(out, vec![0.25, 0.75]);
+        // 空输入
+        assert!(to_target_mono(&[], 2, 48_000).is_empty());
     }
 }

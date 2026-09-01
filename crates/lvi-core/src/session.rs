@@ -138,6 +138,7 @@ impl SessionMachine {
             (SessionState::Optimizing { .. }, _, InputEvent::HotkeyUp | InputEvent::Commit) => vec![],
             // Optimizing 期间取消：放弃结果（草稿保留——替换未发生，无从清除）
             (SessionState::Optimizing { .. }, _, InputEvent::Cancel) => {
+                self.pending_start = false; // 取消即作废接续意图，防幽灵开麦
                 self.state = SessionState::Idle;
                 vec![]
             }

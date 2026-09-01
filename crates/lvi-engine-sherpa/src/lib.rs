@@ -10,6 +10,7 @@
 //! 语义，见 lvi-core::asr）；迁移异步/sidecar 时包一层专属线程。
 
 use lvi_core::asr::{AsrError, AsrProvider, ProviderDescriptor, TranscribeRequest, TranscribeResult};
+use lvi_core::audio::TARGET_SR;
 use sherpa_onnx::{
     OfflineQwen3ASRModelConfig, OfflineRecognizer, OfflineRecognizerConfig,
     OfflineSenseVoiceModelConfig, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
@@ -17,8 +18,6 @@ use sherpa_onnx::{
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-const TARGET_SR: u32 = 16_000;
 
 fn build_recognizer(config: &OfflineRecognizerConfig) -> Result<OfflineRecognizer, AsrError> {
     OfflineRecognizer::create(config)
@@ -207,15 +206,19 @@ pub struct SpeechSegmenter {
     window: Vec<f32>,
     /// 自上次 flush 以来推入的样本数（强制切分用，见 FORCE_SPLIT）。
     since_flush: usize,
+    /// 强制切段上限（样本数，new 时读环境变量一次并钳制）。
+    force_split: usize,
 }
 
 /// 连续说话的强制切段上限（实测 max_speech_duration 在本版本不生效，
 /// 连续 19s 无停顿语音只出一段——草稿必须按时到达，ADR-012 实时性）。
-/// 环境变量 LVI_FORCE_SPLIT_SECS 可覆盖（夜间参数扫描用）。
+/// 环境变量 LVI_FORCE_SPLIT_SECS 可覆盖（夜间参数扫描用）；
+/// 只读一次并钳制下限 1s，防止 0/负值把分段语义破坏成 32ms 碎片。
 fn force_split_samples() -> usize {
     let secs: f32 = std::env::var("LVI_FORCE_SPLIT_SECS")
         .ok()
         .and_then(|v| v.parse().ok())
+        .map(|v: f32| v.clamp(1.0, 30.0))
         .unwrap_or(3.0);
     (16_000.0 * secs) as usize
 }
@@ -249,6 +252,7 @@ impl SpeechSegmenter {
             vad,
             window: Vec::with_capacity(512),
             since_flush: 0,
+            force_split: force_split_samples(),
         })
     }
 
@@ -269,7 +273,7 @@ impl SpeechSegmenter {
                     self.vad.pop();
                 }
                 self.since_flush += 512;
-                if self.since_flush >= force_split_samples() {
+                if self.since_flush >= self.force_split {
                     out.extend(self.flush());
                 }
             }
@@ -278,6 +282,12 @@ impl SpeechSegmenter {
     }
 
     pub fn flush(&mut self) -> Vec<Vec<f32>> {
+        // 残窗（不足 512）补零送入 VAD 再收场，最多 32ms 的语音尾不丢
+        if !self.window.is_empty() {
+            self.window.resize(512, 0.0);
+            self.vad.accept_waveform(&self.window);
+            self.window.clear();
+        }
         self.vad.flush();
         self.since_flush = 0;
         let mut out = Vec::new();
