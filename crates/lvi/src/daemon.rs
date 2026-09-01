@@ -16,7 +16,7 @@
 use crate::live::{make_mic, AsyncEngine, Phase, UiState};
 use lvi_core::asr::ContextHint;
 use lvi_core::post;
-use lvi_platform_x11::pill::{PillEvent, PillOverlay, PillPhase};
+use lvi_platform_x11::pill::{PillOverlay, PillPhase};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -144,7 +144,7 @@ enum Session {
 fn coordinate(
     engine: &str,
     hotwords_cli: Option<String>,
-    mut pill: Option<PillOverlay>,
+    pill: Option<PillOverlay>,
     state: Arc<Mutex<UiState>>,
 ) -> Result<(), String> {
     println!("[启动] 加载识别引擎…（草稿与终稿均为 {engine}，SenseVoice 仅作降级兜底）");
@@ -219,9 +219,11 @@ fn coordinate(
     let mut pending_draft = String::new();
     let mut audio_dirty = false;
     let mut draft_inflight = false;
-    let mut discard_final = false;
     let mut mic_on = false;
     let mut final_inflight = false;
+    let mut discard_final = false;
+    let mut final_queue: std::collections::VecDeque<Vec<f32>> = std::collections::VecDeque::new();
+    let mut final_texts: Vec<String> = Vec::new();
 
     loop {
         crossbeam_channel::select! {
@@ -256,13 +258,34 @@ fn coordinate(
                     continue;
                 };
                 match (cmd.as_str(), session) {
-                    ("finalize", Session::Recording) => {
+                    // 引擎启用（切到 lvi 输入源）：开麦进入录音
+                    ("start", Session::Idle) => {
+                        if let Some(p) = pill.as_ref() {
+                            p.show_at_cursor().map_err(|e| format!("{e}"))?;
+                        }
+                        session_audio.clear();
+                        pending_draft.clear();
+                        mic.start(audio_tx.clone()).map_err(|e| format!("{e}"))?;
+                        mic_on = true;
+                        session = Session::Recording;
+                        audio_dirty = true;
+                        {
+                            let mut u = state.lock().unwrap();
+                            u.phase = Phase::Recording;
+                            u.draft.clear();
+                            u.started_at = Some(Instant::now());
+                            u.hint = "录音中… 回车上屏 · Esc 取消".into();
+                        }
+                        emit(&streams, "state", "recording");
+                        println!("● 录音开始（流式 preedit 中）");
+                    }
+                    // 回车或切走输入源：停止采集 → 全音频润色上屏
+                    ("finalize", Session::Recording) | ("stop", Session::Recording) => {
                         mic_on_off(&mut mic, false);
                         while let Ok(chunk) = audio_rx.try_recv() {
                             session_audio.extend_from_slice(&chunk);
                         }
                         session = Session::Optimizing;
-                        discard_final = false;
                         final_inflight = true;
                         {
                             let mut u = state.lock().unwrap();
@@ -274,7 +297,7 @@ fn coordinate(
                         let req_audio = std::mem::take(&mut session_audio);
                         final_eng.submit(FINAL_ID, req_audio, &hint_final);
                     }
-                    ("finalize", _) => {}
+                    ("stop", Session::Idle) => {}
                     ("cancel", Session::Optimizing) => {
                         // 润色中取消：丢弃终稿
                         discard_final = true;

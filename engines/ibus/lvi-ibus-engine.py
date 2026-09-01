@@ -127,13 +127,16 @@ class Engine(IBus.Engine):
         return False
 
     def do_enable(self):
-        log.info("引擎启用")
+        log.info("引擎启用 → 请求开始会话")
+        self.session_active = True
         if not self.client.sock:
             self.client.connect_daemon()
+        self.client.send("start")
 
     def do_disable(self):
-        log.info("引擎停用")
+        log.info("引擎停用 → 请求结束会话")
         self.session_active = False
+        self.client.send("stop")
         self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
 
     def do_focus_in(self):
