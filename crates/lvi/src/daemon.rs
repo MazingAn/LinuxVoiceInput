@@ -156,8 +156,8 @@ fn coordinate(
     hotwords_cli: Option<String>,
     state: Arc<Mutex<UiState>>,
 ) -> Result<(), String> {
-    println!("[启动] 加载识别引擎…（draft=最快 / final=质量 {engine}）");
-    let draft = AsyncEngine::spawn("draft", crate::live::build_draft)?;
+    println!("[启动] 加载识别引擎…（草稿与终稿均为质量引擎 {engine}，SenseVoice 仅作降级兜底）");
+    let draft = AsyncEngine::spawn("draft", crate::live::build_final)?;
     let final_eng = AsyncEngine::spawn("final", crate::live::build_final)?;
     println!("== 识别线程就绪 ==");
 
