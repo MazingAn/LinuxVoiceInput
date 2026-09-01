@@ -5,7 +5,9 @@
 //! 每次成功；cpal/ALSA 直连在 K66 上间歇性全零/挂起，已弃用。
 //!
 //! 模型：`pa_simple` 阻塞读（无 RT 回调）；读取线程内完成采集→单声道→
-//! 16kHz 重采样→分块交付。停止：置位标志，读取返回后线程自行退出并关闭流。
+//! 16kHz 重采样→分块交付。停止：置位标志，读取返回后线程自行退出并关闭流；
+//! 退出前补交不足一窗的尾窗——协调方在 `stop()` 返回后才 drain 通道，
+//! 尾窗不会丢，否则每轮话尾 ~64ms 语音被截掉。
 
 use libpulse_binding as pulse;
 use libpulse_simple_binding as psimple;
@@ -15,6 +17,11 @@ use pulse::stream::Direction;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// 交付窗口：3072 个 48kHz 样本（64ms）→ 重采样后恰好 1024 个 16kHz 样本。
+/// 窗长必须是降采样因子 48000/16000=3 的整数倍：逐窗独立重采样时，非整除窗
+/// 会丢余数样本并累积块间相位漂移。
+const WINDOW_IN: usize = 3 * 1024;
 
 pub struct MicInput {
     stop: Arc<AtomicBool>,
@@ -43,7 +50,6 @@ impl AudioInput for MicInput {
             return Err(AudioError::StreamError("采集已在运行".into()));
         }
         self.stop.store(false, Ordering::SeqCst);
-        self.alive.store(true, Ordering::SeqCst);
         let stop = Arc::clone(&self.stop);
         let alive = Arc::clone(&self.alive);
 
@@ -51,6 +57,8 @@ impl AudioInput for MicInput {
         let handle = std::thread::Builder::new()
             .name("lvi-mic".into())
             .spawn(move || {
+                // alive 只由线程自身维护：置位/复位都在线程内，任何退出路径都复位。
+                alive.store(true, Ordering::SeqCst);
                 let spec = Spec {
                     format: pulse::sample::Format::S16le,
                     rate: 48_000,
@@ -78,13 +86,15 @@ impl AudioInput for MicInput {
                         let _ = ready_tx.send(Err(AudioError::DeviceUnavailable(format!(
                             "libpulse 打开失败: {e}"
                         ))));
+                        alive.store(false, Ordering::SeqCst);
                         return;
                     }
                 };
                 let _ = ready_tx.send(Ok(()));
 
                 let mut byte_buf = [0u8; 2048 * 4];
-                let mut acc: Vec<f32> = Vec::with_capacity(4096);
+                let mut acc: Vec<f32> = Vec::with_capacity(WINDOW_IN * 2);
+                let mut receiver_gone = false;
                 while !stop.load(Ordering::SeqCst) {
                     if simple.read(&mut byte_buf).is_err() {
                         eprintln!("lvi-mic: libpulse 读取失败");
@@ -96,21 +106,37 @@ impl AudioInput for MicInput {
                         let mono = (l as f32 + r as f32) / 2.0 / 32768.0;
                         acc.push(mono);
                     }
-                    while acc.len() >= 4096 {
-                        let window: Vec<f32> = acc.drain(..4096).collect();
+                    while acc.len() >= WINDOW_IN {
+                        let window: Vec<f32> = acc.drain(..WINDOW_IN).collect();
                         let out = to_target_mono(&window, 1, 48_000);
                         if tx.send(out).is_err() {
-                            return;
+                            receiver_gone = true;
+                            break;
                         }
                     }
+                    if receiver_gone {
+                        break;
+                    }
+                }
+                // 尾窗补交：话音结束时残余不足一窗也要交付，否则最后 ~64ms 被截掉。
+                if !receiver_gone && !acc.is_empty() {
+                    let out = to_target_mono(&acc, 1, 48_000);
+                    let _ = tx.send(out);
                 }
                 alive.store(false, Ordering::SeqCst);
             })
             .map_err(|e| AudioError::StreamError(format!("{e}")))?;
         self.handle = Some(handle);
-        ready_rx
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|e| AudioError::StreamError(format!("{e}")))?
+        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(e),
+            Err(timeout) => {
+                // 连接超时：置位停止标志，线程打开流后会在循环入口退出，
+                // 不会再向通道交付音频；handle 保留给 stop() 以便 join 回收。
+                self.stop.store(true, Ordering::SeqCst);
+                Err(AudioError::StreamError(format!("{timeout}")))
+            }
+        }
     }
 
     fn stop(&mut self) -> Result<(), AudioError> {

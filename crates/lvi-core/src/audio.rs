@@ -113,4 +113,14 @@ mod tests {
         let s = vec![0.1, 0.2];
         assert_eq!(resample_to_16k(&s, 16_000).len(), 2);
     }
+
+    #[test]
+    fn 重采样_48k整窗恰好1024() {
+        // mic 采集适配的交付窗口契约：3072 个 48kHz 样本 → 恰好 1024 个 16kHz
+        // 样本。窗长必须为降采样因子 3 的整数倍，否则逐窗重采样丢余数、相位漂移。
+        let s = vec![0.25f32; 3 * 1024];
+        let out = to_target_mono(&s, 1, 48_000);
+        assert_eq!(out.len(), 1024);
+        assert!(out.iter().all(|&x| (x - 0.25).abs() < 1e-6));
+    }
 }
