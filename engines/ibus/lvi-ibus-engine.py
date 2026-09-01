@@ -73,6 +73,7 @@ class Engine(IBus.Engine):
     """语音输入引擎：enabled 期间持续会话。"""
 
     def __init__(self, bus, obj_path, engine_name):
+        self.session_active = False
         if hasattr(IBus.Engine.props, "has_focus_id"):
             super().__init__(connection=bus.get_connection(),
                              object_path=obj_path,
@@ -86,18 +87,43 @@ class Engine(IBus.Engine):
         self.client.connect_daemon()
 
     def _dispatch(self, ev):
-        t, text = ev.get("type"), ev.get("text", "")
+        t = ev.get("type")
+        text = ev.get("text", "")
         if t == "partial":
             self.preedit = text
             self.update_preedit_text(IBus.Text.new_from_string(text),
                                      len(text), True)
+            self.session_active = True
         elif t == "final":
             self.commit_text(IBus.Text.new_from_string(text))
             self.preedit = ""
+            self.session_active = False
             self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
             log.info("已 commit: %s", text)
         elif t == "state":
             log.info("daemon state: %s", text)
+            if text == "recording":
+                self.session_active = True
+        elif t == "cancelled":
+            self.preedit = ""
+            self.session_active = False
+            self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
+        return False
+
+    def do_process_key_event(self, keyval, keycode, state):
+        # 输入法标准交互（ADR-012 语义，IBus 原生按键拦截）：
+        # 录音会话中：回车=提交润色，Esc=取消；其余按键原样放行。
+        if self.session_active:
+            if keyval in (0xFF0D, 0xFF8D):  # Return / KP_Enter
+                log.info("拦截回车 → 提交润色")
+                self.client.send("finalize")
+                return True
+            if keyval == 0xFF1B:  # Escape
+                log.info("拦截 Esc → 取消")
+                self.client.send("cancel")
+                self.session_active = False
+                self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
+                return True
         return False
 
     def do_enable(self):
@@ -107,6 +133,7 @@ class Engine(IBus.Engine):
 
     def do_disable(self):
         log.info("引擎停用")
+        self.session_active = False
         self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
 
     def do_focus_in(self):
