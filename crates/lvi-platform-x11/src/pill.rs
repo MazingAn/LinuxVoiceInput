@@ -200,6 +200,57 @@ impl PillOverlay {
         self.show_at(px, py)
     }
 
+    /// 显示组件于「当前屏幕」（指针所在显示器）的底部居中。
+    /// RandR 查询显示器几何；无 RandR / 查询失败时退回整屏底部居中。
+    pub fn show_bottom_center(&self) -> Result<(), String> {
+        const MARGIN: i32 = 32;
+        let root = self.conn.setup().roots[self.screen].root;
+        let setup = self.conn.setup();
+        let screen = &setup.roots[self.screen];
+        let ptr = self
+            .conn
+            .query_pointer(root)
+            .map_err(|e| format!("{e}"))?
+            .reply()
+            .map_err(|e| format!("{e}"))?;
+        let (px, py) = (i32::from(ptr.root_x), i32::from(ptr.root_y));
+
+        // 光标落在哪块屏就用哪块屏；找不到（异常指针坐标）退主屏
+        let geometry =
+            x11rb::protocol::randr::get_monitors(&*self.conn, root, true)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .and_then(|rep| {
+                    rep.monitors
+                        .iter()
+                        .find(|m| {
+                            px >= i32::from(m.x)
+                                && px < i32::from(m.x) + i32::from(m.width)
+                                && py >= i32::from(m.y)
+                                && py < i32::from(m.y) + i32::from(m.height)
+                        })
+                        .or_else(|| rep.monitors.first())
+                        .map(|m| {
+                            (
+                                i32::from(m.x),
+                                i32::from(m.y),
+                                i32::from(m.width),
+                                i32::from(m.height),
+                            )
+                        })
+                })
+                .unwrap_or((
+                    0,
+                    0,
+                    screen.width_in_pixels as i32,
+                    screen.height_in_pixels as i32,
+                ));
+        let (mx, my, mw, mh) = geometry;
+        let x = mx + ((mw - PILL_W) / 2).max(0);
+        let y = my + mh - PILL_H - MARGIN;
+        self.show_at(x, y)
+    }
+
     /// 显示组件并定位（一般传光标旁坐标）。
     pub fn show_at(&self, x: i32, y: i32) -> Result<(), String> {
         {
