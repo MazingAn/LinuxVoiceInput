@@ -12,13 +12,14 @@ import gi
 import json
 import logging
 import os
-import re
 import socket
 import threading
 
 gi.require_version("IBus", "1.0")
 from gi.repository import IBus, GLib  # noqa: E402
 
+# 日志/事件含听写明文：收紧到仅属主可读
+os.umask(0o077)
 LOG_PATH = "/tmp/lvi-ibus-engine.log"
 SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "lvi-input.sock")
 
@@ -33,27 +34,47 @@ class LVIClient:
     def __init__(self, dispatch):
         self.dispatch = dispatch
         self.sock = None
+        # 读线程与 GLib 主线程（send/重连）都会替换/使用 sock
+        self.lock = threading.Lock()
 
     def connect_daemon(self):
-        try:
-            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.connect(SOCK)
-            log.info("daemon 已连接: %s", SOCK)
-            threading.Thread(target=self._read_loop, daemon=True).start()
-            return True
-        except Exception as e:  # noqa: BLE001
-            log.warning("daemon 连接失败: %s", e)
+        with self.lock:
+            self._close_locked()
+            try:
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.connect(SOCK)
+            except Exception as e:  # noqa: BLE001
+                log.warning("daemon 连接失败: %s", e)
+                self.sock = None
+                return False
+        log.info("daemon 已连接: %s", SOCK)
+        threading.Thread(target=self._read_loop, daemon=True).start()
+        return True
+
+    def _close_locked(self):
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
             self.sock = None
-            return False
+
+    def close(self):
+        with self.lock:
+            self._close_locked()
 
     def _read_loop(self):
         buf = b""
         while True:
+            with self.lock:
+                sock = self.sock
+            if sock is None:
+                return
             try:
-                data = self.sock.recv(4096)
+                data = sock.recv(4096)
                 if not data:
                     log.warning("daemon 断开")
-                    self.sock = None  # 复位后 send/do_enable 可重连
+                    self.close()  # 复位后 send/do_enable 可重连
                     return
                 buf += data
                 while b"\n" in buf:
@@ -67,28 +88,26 @@ class LVIClient:
                         GLib.idle_add(self.dispatch, ev)
             except Exception as e:  # noqa: BLE001
                 log.exception("读事件异常: %s", e)
-                self.sock = None
+                self.close()
                 return
 
     def send(self, cmd):
         """发命令给 daemon；连接缺失/失效时自动重连一次。"""
-        if self.sock is None:
-            log.info("连接缺失，重连 daemon…")
-            if not self.connect_daemon():
-                return False
-        try:
-            self.sock.sendall((cmd + "\n").encode())
-            log.debug("→ %s", cmd)
-            return True
-        except Exception as e:  # noqa: BLE001
-            log.warning("发送 %s 失败: %s，重连重试", cmd, e)
-            self.sock = None
-            if self.connect_daemon():
-                try:
-                    self.sock.sendall((cmd + "\n").encode())
-                    return True
-                except Exception:  # noqa: BLE001
-                    log.exception("重试发送仍失败")
+        for attempt in (1, 2):
+            with self.lock:
+                sock = self.sock
+            if sock is None:
+                if attempt == 2 or not self.connect_daemon():
+                    return False
+                with self.lock:
+                    sock = self.sock
+            try:
+                sock.sendall((cmd + "\n").encode())
+                log.debug("→ %s", cmd)
+                return True
+            except Exception as e:  # noqa: BLE001
+                log.warning("发送 %s 失败: %s，重连重试", cmd, e)
+                self.close()
         return False
 
 
@@ -97,6 +116,8 @@ class Engine(IBus.Engine):
 
     def __init__(self, bus, obj_path, engine_name):
         self.session_active = False
+        self.zombie = False  # 被 Factory 新实例接替后不再消费事件/发命令
+        self.preedit = ""
         if hasattr(IBus.Engine.props, "has_focus_id"):
             super().__init__(connection=bus.get_connection(),
                              object_path=obj_path,
@@ -109,7 +130,17 @@ class Engine(IBus.Engine):
         self.client = LVIClient(self._dispatch)
         self.client.connect_daemon()
 
+    def retire(self):
+        """让位于新 Engine 实例：断开 daemon 连接，停止消费事件。
+        否则多实例并存会把同一条 final 各 commit 一遍（重复上屏）。"""
+        self.zombie = True
+        self.session_active = False
+        self.client.close()
+        log.info("实例退役（新实例接替）")
+
     def _dispatch(self, ev):
+        if self.zombie:
+            return False
         t = ev.get("type")
         text = ev.get("text", "")
         if t == "partial":
@@ -135,19 +166,29 @@ class Engine(IBus.Engine):
         return False
 
     def do_process_key_event(self, keyval, keycode, state):
+        # 只处理按下，release 直接放行（否则回车一次触发两条 finalize）
+        if state & IBus.ModifierType.RELEASE_MASK:
+            return False
         # 输入法标准交互（ADR-012 语义，IBus 原生按键拦截）：
         # 录音会话中：回车=提交润色，Esc=取消；其余按键原样放行。
         if self.session_active:
             if keyval in (0xFF0D, 0xFF8D):  # Return / KP_Enter
                 log.info("拦截回车 → 提交润色")
-                self.client.send("finalize")
-                return True
+                if self.client.send("finalize"):
+                    return True
+                # daemon 不可达：不吞键，放行回车并复位会话态
+                log.warning("finalize 发送失败，回车放行")
+                self.session_active = False
+                return False
             if keyval == 0xFF1B:  # Escape
                 log.info("拦截 Esc → 取消")
-                self.client.send("cancel")
+                if self.client.send("cancel"):
+                    self.session_active = False
+                    self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
+                    return True
+                log.warning("cancel 发送失败，Esc 放行")
                 self.session_active = False
-                self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
-                return True
+                return False
         return False
 
     def do_enable(self):
@@ -176,12 +217,17 @@ class Factory(IBus.Factory):
                          object_path=IBus.PATH_FACTORY)
         self.bus = bus
         self.count = 0
+        self.current = None  # 仅最新实例消费事件，旧实例退役
 
     def do_create_engine(self, engine_name):
         self.count += 1
         obj_path = f"/org/lvi/Input/Engine/{self.count}"
         log.info("创建引擎 %s @ %s", engine_name, obj_path)
-        return Engine(self.bus, obj_path, engine_name)
+        engine = Engine(self.bus, obj_path, engine_name)
+        if self.current is not None and self.current is not engine:
+            self.current.retire()
+        self.current = engine
+        return engine
 
 
 class IMApp:
@@ -194,7 +240,9 @@ class IMApp:
         self.bus.connect("disconnected", lambda _b: self.mainloop.quit())
         self.factory = Factory(self.bus)
         if exec_by_ibus:
-            self.bus.request_name("org.lvi.IBus", 0)
+            # flags=1 (REPLACE_EXISTING)：ibus 重启拉起新实例时接管总线名；
+            # 此处不使用 IBus.BusNameFlags（部分 gir 版本无此枚举）
+            self.bus.request_name("org.lvi.IBus", 1)
 
     def run(self):
         self.mainloop.run()

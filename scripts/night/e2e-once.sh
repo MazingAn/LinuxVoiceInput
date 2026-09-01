@@ -4,8 +4,7 @@
 # 依赖：xdotool paplay pactl；应用由本脚本启动并在结束时停止。
 set -u
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-WAV="${WAV:-$REPO/../../models/linux-voice-input/sensevoice-small/2024-07-17/zh.wav}"
-WAV="$HOME/models/linux-voice-input/sensevoice-small/2024-07-17/zh.wav"
+WAV="${WAV:-$HOME/models/linux-voice-input/sensevoice-small/2024-07-17/zh.wav}"
 ROUND="${1:-0}"
 ENGINE="${ENGINE:-qwen3}"
 LOG=/tmp/lvi-night-$ROUND.log
@@ -35,7 +34,7 @@ pactl set-default-source "$OLD_SRC"
 
 # ---- 指标提取 ----
 DRAFT_MS=$(grep -o '草稿+ .*（[0-9.]*ms）' "$LOG" | grep -o '[0-9.]*ms' | tr -d 'ms' | awk '{s+=$1;n++} END {if(n>0) printf "%.0f", s/n; else print "NA"}')
-SEGS=$(grep -c '草稿+' "$LOG" 2>/dev/null || echo 0)
+SEGS=$(grep -c '草稿+' "$LOG" 2>/dev/null || true)
 FINAL_MS=$(grep -o '终稿（[0-9.]*ms）' "$LOG" | grep -o '[0-9.]*ms' | tr -d 'ms' | head -1)
 FINAL_MS=${FINAL_MS:-NA}
 FINAL_TEXT=$(grep '^终稿' "$LOG" | sed 's/^终稿（[0-9.]*ms）：//' | head -1)
