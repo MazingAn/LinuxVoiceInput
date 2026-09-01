@@ -195,6 +195,7 @@ pub fn run(
 // （ADR-004/011；实测 enigo 初始化可能永久阻塞在 X11 应答上，不能拖死启动）
 // ---------------------------------------------------------------------------
 
+#[derive(Debug)]
 enum InjCmd {
     Append(String),
     Replace(String, String),
@@ -221,6 +222,9 @@ impl InjectorActor {
                 };
                 let _ = ready_tx.send(Ok(()));
                 for cmd in cmd_rx.iter() {
+                    if std::env::var("LVI_DEBUG").is_ok() {
+                        eprintln!("[inject] {cmd:?}");
+                    }
                     let r = match cmd {
                         InjCmd::Append(t) => inj.append_draft(&t),
                         InjCmd::Replace(d, f) => inj.replace_draft(&d, &f),

@@ -17,3 +17,4 @@
 | [010](ADR-010-partitioned-context-cache.md) | 上下文缓存的分层分区（全局/App域/题区） | 已接受 |
 | [011](ADR-011-context-source-port.md) | 上下文信号源与平台端口抽象（端口与适配器） | 已接受 |
 | [012](ADR-012-streaming-draft-commit.md) | 交互主路径：流式草稿 + 回车提交 + 整体优化 | 已接受 |
+| [013](ADR-013-ibus-engine-presentation.md) | 呈现层转向：IBus 引擎取代 overlay 注入 | 已接受 |
