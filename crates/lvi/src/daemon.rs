@@ -110,6 +110,8 @@ fn serve_socket(
                                 "finalize"
                             } else if line.contains("cancel") {
                                 "cancel"
+                            } else if line.contains("start") {
+                                "start"
                             } else {
                                 continue;
                             };
