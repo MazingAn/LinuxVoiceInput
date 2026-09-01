@@ -220,7 +220,6 @@ fn coordinate(
     let mut pending_draft = String::new();
     let mut audio_dirty = false;
     let mut draft_inflight = false;
-    let mut mic_on = false;
     let mut discard_final = false;
     let mut final_queue: std::collections::VecDeque<Vec<f32>> = std::collections::VecDeque::new();
     let mut final_texts: Vec<String> = Vec::new();
@@ -230,7 +229,7 @@ fn coordinate(
             recv(hk_rx) -> _ => match session {
                 Session::Idle => {
                     if let Some(p) = pill.as_ref() {
-                        p.show_at_cursor().map_err(|e| format!("{e}"))?;
+                        p.show_bottom_center().map_err(|e| format!("{e}"))?;
                     }
                     session_audio.clear();
                     pending_draft.clear();
@@ -261,12 +260,11 @@ fn coordinate(
                     // 引擎启用（切到 lvi 输入源）：开麦进入录音
                     ("start", Session::Idle) => {
                         if let Some(p) = pill.as_ref() {
-                            p.show_at_cursor().map_err(|e| format!("{e}"))?;
+                            p.show_bottom_center().map_err(|e| format!("{e}"))?;
                         }
                         session_audio.clear();
                         pending_draft.clear();
                         mic.start(audio_tx.clone()).map_err(|e| format!("{e}"))?;
-                        mic_on = true;
                         session = Session::Recording;
                         audio_dirty = true;
                         {
@@ -293,7 +291,23 @@ fn coordinate(
                         }
                         emit(&streams, "state", "optimizing");
                         println!("↵ 回车 → 润色中…");
-                        let req_audio = std::mem::take(&mut session_audio);
+                        let mut req_audio = std::mem::take(&mut session_audio);
+                        // 长会话分块润色：终稿引擎整段吃长音频会被 decoder 截断成
+                        // 幻觉/空文本，拆 ≤18s 逐块顺序润色，final 分支收割
+                        // final_queue 后拼接。
+                        const FINAL_CHUNK: usize = 18 * 16_000;
+                        final_queue.clear();
+                        final_texts.clear();
+                        if req_audio.len() > FINAL_CHUNK {
+                            println!(
+                                "  长音频 {}s → {} 块润色",
+                                req_audio.len() / 16_000,
+                                req_audio.len().div_ceil(FINAL_CHUNK)
+                            );
+                            let tail = req_audio.split_off(FINAL_CHUNK);
+                            final_queue
+                                .extend(tail.chunks(FINAL_CHUNK).map(<[f32]>::to_vec));
+                        }
                         final_eng.submit(FINAL_ID, req_audio, &hint_final);
                     }
                     ("stop", Session::Idle) => {}
@@ -327,7 +341,8 @@ fn coordinate(
                 }
             }
             recv(audio_rx) -> msg => {
-                if mic_on {
+                // 会话状态就是唯一事实：仅录音中收块；提交/取消后的迟到块丢弃
+                if session == Session::Recording {
                     if let Ok(chunk) = msg {
                         let level = chunk.iter().fold(0f32, |m, &x| m.max(x.abs()));
                         state.lock().unwrap().level = level;
@@ -383,6 +398,8 @@ fn coordinate(
                     if text.chars().count() >= pending_draft.chars().count() {
                         println!("  preedit⟳ 「{text}」（{elapsed:?}）");
                         emit(&streams, "partial", &text);
+                        // 维护防幻觉护栏的基准：最后一份已上屏草稿
+                        pending_draft = text.clone();
                         {
                             let mut u = state.lock().unwrap();
                             u.draft = text.clone();
@@ -393,6 +410,14 @@ fn coordinate(
             }
             recv(final_eng.res_rx) -> msg => {
                 if let Ok((_id, text, _elapsed)) = msg {
+                    if discard_final {
+                        // 润色中已取消：丢弃本轮全部结果（含未跑的分块），不上屏
+                        discard_final = false;
+                        final_texts.clear();
+                        final_queue.clear();
+                        println!("✕ 丢弃已取消的润色结果");
+                        continue;
+                    }
                     final_texts.push(post::strip_foreign_scripts(&text));
                     if let Some(next) = final_queue.pop_front() {
                         final_eng.submit(FINAL_ID, next, &hint_final);
@@ -405,8 +430,10 @@ fn coordinate(
                         &post_rules,
                     );
                     text = post::strip_foreign_scripts(&text);
-                    let _ = discard_final;
-                    if !pending_draft.is_empty()
+                    // 防幻觉护栏：终稿异常缩短（< 草稿一半）是截断/解码幻觉特征，
+                    // 回退采用草稿——宁要粗糙的真话，不要漂亮的胡说。
+                    // 纯标点草稿不算数（静音会话的「。」不该被当成稿子上屏）。
+                    if has_content(&pending_draft)
                         && text.chars().count() * 2 < pending_draft.chars().count()
                     {
                         println!("⚠ 终稿异常缩短（{text:?}），回退采用 preedit");
@@ -434,6 +461,12 @@ fn mic_on_off(mic: &mut Box<dyn lvi_core::audio::AudioInput>, on: bool) {
     } else {
         let _ = mic.stop();
     }
+}
+
+/// 草稿是否含实义内容（字母/数字/CJK）——纯标点噪声不算，
+/// 避免静音会话把「。」这类噪声草稿当真稿上屏。
+fn has_content(s: &str) -> bool {
+    s.chars().any(char::is_alphanumeric)
 }
 
 fn load_hotwords(cli: &Option<String>) -> Vec<String> {
