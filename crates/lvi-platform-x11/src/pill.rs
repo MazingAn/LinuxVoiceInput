@@ -115,12 +115,7 @@ impl PillOverlay {
         let window = conn.generate_id().map_err(|e| format!("{e}"))?;
         let mut aux = CreateWindowAux::new()
             .override_redirect(1) // 核心：WM 完全不管理，永不夺焦点
-            .event_mask(
-                EventMask::EXPOSURE
-                    | EventMask::BUTTON_PRESS
-                    | EventMask::BUTTON_RELEASE
-                    | EventMask::POINTER_MOTION,
-            )
+            .event_mask(EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE)
             .border_pixel(0);
         if let Some(cm) = colormap {
             aux = aux.colormap(cm);
@@ -154,17 +149,14 @@ impl PillOverlay {
 
         // 点击事件线程：✕ 区=取消，其余=提交/开始
         let conn_evt = Arc::clone(&conn);
-        let st_evt = Arc::clone(&state);
         std::thread::Builder::new()
             .name("lvi-pill-evt".into())
             .spawn(move || loop {
                 let Ok(event) = conn_evt.wait_for_event() else { return };
                 use x11rb::protocol::Event as X11Event;
                 let X11Event::ButtonPress(ev) = event else { continue };
-                let st = st_evt.lock().unwrap();
-                let rel_x = ev.event_x - st.x as i16;
-                let _rel_y = ev.event_y - st.y as i16;
-                drop(st);
+                // event_x/event_y 本就是相对组件窗口的坐标，直接用
+                let rel_x = ev.event_x;
                 let evt = if rel_x > PILL_W as i16 - 34 {
                     PillEvent::Cancel
                 } else {

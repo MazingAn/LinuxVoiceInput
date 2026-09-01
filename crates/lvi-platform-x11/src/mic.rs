@@ -37,11 +37,6 @@ impl MicInput {
             alive: Arc::new(AtomicBool::new(false)),
         })
     }
-
-    /// 采集线程是否存活。
-    pub fn is_alive(&self) -> bool {
-        self.alive.load(Ordering::SeqCst)
-    }
 }
 
 impl AudioInput for MicInput {
@@ -150,5 +145,9 @@ impl AudioInput for MicInput {
 
     fn overflow(&self) -> u64 {
         0
+    }
+
+    fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
     }
 }
