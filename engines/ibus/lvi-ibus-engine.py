@@ -53,6 +53,7 @@ class LVIClient:
                 data = self.sock.recv(4096)
                 if not data:
                     log.warning("daemon 断开")
+                    self.sock = None  # 复位后 send/do_enable 可重连
                     return
                 buf += data
                 while b"\n" in buf:
@@ -66,7 +67,29 @@ class LVIClient:
                         GLib.idle_add(self.dispatch, ev)
             except Exception as e:  # noqa: BLE001
                 log.exception("读事件异常: %s", e)
+                self.sock = None
                 return
+
+    def send(self, cmd):
+        """发命令给 daemon；连接缺失/失效时自动重连一次。"""
+        if self.sock is None:
+            log.info("连接缺失，重连 daemon…")
+            if not self.connect_daemon():
+                return False
+        try:
+            self.sock.sendall((cmd + "\n").encode())
+            log.debug("→ %s", cmd)
+            return True
+        except Exception as e:  # noqa: BLE001
+            log.warning("发送 %s 失败: %s，重连重试", cmd, e)
+            self.sock = None
+            if self.connect_daemon():
+                try:
+                    self.sock.sendall((cmd + "\n").encode())
+                    return True
+                except Exception:  # noqa: BLE001
+                    log.exception("重试发送仍失败")
+        return False
 
 
 class Engine(IBus.Engine):
@@ -95,7 +118,8 @@ class Engine(IBus.Engine):
                                      len(text), True)
             self.session_active = True
         elif t == "final":
-            self.commit_text(IBus.Text.new_from_string(text))
+            if text:  # 空终稿（无语音/全噪声）不上屏，仅清 preedit
+                self.commit_text(IBus.Text.new_from_string(text))
             self.preedit = ""
             self.session_active = False
             self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
