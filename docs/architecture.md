@@ -10,13 +10,13 @@ lvi 是一个**语音输入法**：用户以语音替代键盘，文字经输入
 
 ```
 ┌──────────────┐  UDS/JSON 控制接口  ┌───────────────────┐
-│ lvi daemon    │◄──────────────────►│ IBus 引擎（Python）│──► 应用光标
+│ lvi serve    │◄──────────────────►│ IBus 引擎（Python）│──► 应用光标
 │ 采集·识别·会话 │   命令上行/事件下行   │ preedit / commit   │
 └──────────────┘                     └───────────────────┘
         ▲ sherpa-onnx（SenseVoice / Qwen3-ASR，进程内）
 ```
 
-- **lvi daemon**（`crates/lvi`）：常驻能力中枢。音频采集、双引擎识别、
+- **lvi serve**（`crates/lvi`）：常驻能力中枢。音频采集、双引擎识别、
   会话状态、文本后处理都在这里；对输入法框架只暴露一个 UDS 控制接口。
 - **IBus 引擎**（`engines/ibus`）：无业务逻辑的翻译层，只做三件事——
   激活→开会话、partial 事件→`update_preedit_text`、final 事件→`commit_text`。
@@ -27,7 +27,7 @@ lvi 是一个**语音输入法**：用户以语音替代键盘，文字经输入
 | 位置 | 职责 |
 |---|---|
 | `crates/lvi-core` | 领域核心：会话状态机、AsrProvider/AudioInput 端口、后处理规则。无 I/O、无平台依赖，`cargo test` 直接覆盖 |
-| `crates/lvi` | 应用壳：`daemon`（主形态）/ `live`（过渡形态）/ `mic-test` / `dictate` |
+| `crates/lvi` | 应用壳：`serve`（主形态，常驻服务）/ `live`（过渡形态）/ `mic-test` / `dictate` |
 | `crates/lvi-platform-x11` | 平台适配：libpulse 麦克风、X11 全局热键、药丸窗、文本注入 |
 | `crates/lvi-engine-sherpa` | 识别引擎实现：SenseVoice（快）/ Qwen3-ASR（准，支持热词）/ silero VAD |
 | `crates/lvi-spike` | 引擎与热词通道的验证 CLI |

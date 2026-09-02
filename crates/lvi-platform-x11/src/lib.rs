@@ -5,7 +5,7 @@
 //! 功能：[`injector::TextInjectorX11`] 文本注入、[`mic::MicInput`] 麦克风
 //! 采集（feature `mic`）、[`pill::PillOverlay`] 状态药丸。
 //!
-//! 设计原则：只做机制不含策略——核心与 daemon 面向 lvi-core 端口编程，
+//! 设计原则：只做机制不含策略——上层服务面向 lvi-core 端口编程，
 //! 换显示服务 = 换本层实现，核心零改动。Wayland 预留为平级实现：
 //! 注入走输入法协议/virtual-keyboard，全局热键走 compositor 协议。
 

@@ -4,7 +4,7 @@ Linux 下的**本地**语音输入法（Rust + Python）。切换输入源或按
 文字以输入法 preedit 的形式实时跟随光标，回车后经润色整段上屏——
 识别在本地完成，语音与文本不出机器。
 
-当前形态：`lvi daemon`（常驻识别服务）+ `lvi-ibus-engine`（IBus 引擎薄壳），
+当前形态：`lvi serve`（常驻识别服务）+ `lvi-ibus-engine`（IBus 引擎薄壳），
 已在本机 GNOME/X11 + PipeWire 环境日常使用。
 
 ## 功能
@@ -50,11 +50,12 @@ Linux 下的**本地**语音输入法（Rust + Python）。切换输入源或按
 cargo build --release --features mic
 
 # 2. 安装 IBus 引擎（用户级，免 root）
-./scripts/install-ibus-engine.sh
+./scripts/install.sh
 ibus restart
 
-# 3. 启动常驻服务
-./target/release/lvi daemon            # 日志建议重定向，内含听写明文
+# 3. 安装并启动（构建 + IBus 引擎 + systemd 用户服务）
+./scripts/install.sh
+# 或手动前台运行：./target/release/lvi serve
 ```
 
 在 GNOME「设置 → 键盘 → 输入源」中添加「语音输入 (lvi)」，用
@@ -82,7 +83,7 @@ ibus restart
 
 ```
 ┌──────────────┐  UDS/JSON  ┌──────────────────────────────┐
-│ IBus 引擎     │◄─────────►│ lvi daemon（协调线程，单点状态）│
+│ IBus 引擎     │◄─────────►│ lvi serve（协调线程，单点状态）│
 │ (Python 薄壳) │  preedit/  │  ┌──────────┐  ┌──────────┐  │
 └──────────────┘  commit    │  │草稿引擎线程│  │终稿引擎线程│  │
        ▲                     │  └──────────┘  └──────────┘  │
@@ -99,16 +100,16 @@ ibus restart
 ├── crates/
 │   ├── lvi-core/            领域核心：会话状态机、AsrProvider/AudioInput 端口、
 │   │                        后处理规则（无 I/O，平台差异不进核心）
-│   ├── lvi/                 应用壳：daemon（主形态）/ live（过渡）/ mic-test / dictate
+│   ├── lvi/                 应用壳：serve（常驻服务，主形态）/ live（过渡）/ mic-test / dictate
 │   ├── lvi-platform-x11/    X11 平台适配：libpulse 麦克风、全局热键、药丸窗、文本注入
 │   ├── lvi-engine-sherpa/   识别引擎：SenseVoice（草稿）/ Qwen3-ASR（终稿）/ silero VAD
 │   └── lvi-spike/           引擎与热词通道验证 CLI
 ├── engines/ibus/            IBus 输入法引擎（Python 薄壳：daemon 事件 ↔ preedit/commit）
 ├── docs/                    architecture.md 现行架构 · roadmap.md 兼容路线 · research/ 竞品调研
 ├── scripts/
-│   ├── install-ibus-engine.sh   IBus 引擎安装（用户级，免 root）
+│   ├── install.sh           安装器：构建 + 二进制 + IBus 引擎 + systemd 用户服务
 │   └── night/               夜间回归：e2e-once.sh（单轮 E2E）/ sweep.sh（参数扫描）
-└── start.sh                 一键启动 daemon（本机便捷脚本）
+└── start.sh                 开发快捷启动（正式安装用 scripts/install.sh）
 ```
 
 - **接口隔离**：核心只面向端口编程；发行版/桌面/引擎差异全部挡在适配层，

@@ -8,6 +8,8 @@ umask 077
 pkill -x lvi 2>/dev/null
 sleep 0.5
 cd "$(dirname "$0")"
-nohup ./target/release/lvi daemon --engine qwen3 > /tmp/lvi-daemon.log 2>&1 &
+# systemd 服务若已安装，先停掉避免双实例抢占 socket
+systemctl --user stop lvi.service 2>/dev/null || true
+nohup ./target/release/lvi serve --engine qwen3 > /tmp/lvi-daemon.log 2>&1 &
 echo "started, log: /tmp/lvi-daemon.log"
 echo "Ctrl+Alt+Space toggles voice input — just speak"

@@ -13,13 +13,13 @@ use lvi_engine_sherpa::{read_wav_16k, Qwen3Provider, SenseVoiceProvider, SpeechS
 use std::path::PathBuf;
 use std::time::Instant;
 
-mod daemon;
 mod live;
+mod serve;
 
 fn main() {
     let mut it = std::env::args().skip(1);
     match it.next().as_deref() {
-        Some("daemon") => {
+        Some("serve") => {
             let mut engine = "qwen3".to_string();
             let mut gui = true;
             let mut hotwords: Option<String> = None;
@@ -31,7 +31,7 @@ fn main() {
                     other => { eprintln!("daemon: unknown argument {other}"); std::process::exit(2); }
                 }
             }
-            if let Err(e) = daemon::run(&engine, gui, hotwords) {
+            if let Err(e) = serve::run(&engine, gui, hotwords) {
                 eprintln!("daemon: {e}");
                 std::process::exit(1);
             }
@@ -70,7 +70,7 @@ fn main() {
         Some("dictate") => dictate(it.collect()),
         other => {
             println!(
-                "lvi {} — usage:\n  lvi daemon [--engine qwen3|sensevoice] [--no-gui] [--hotwords w1,w2]  # resident service (with the IBus engine)\n  lvi live [--engine qwen3|sensevoice] [--no-inject] [--no-gui] [--hotwords w1,w2]\n  lvi mic-test\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
+                "lvi {} — usage:\n  lvi serve [--engine qwen3|sensevoice] [--no-gui] [--hotwords w1,w2]  # resident service (with the IBus engine)\n  lvi live [--engine qwen3|sensevoice] [--no-inject] [--no-gui] [--hotwords w1,w2]\n  lvi mic-test\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
                 env!("CARGO_PKG_VERSION")
             );
             if other.is_some() {
