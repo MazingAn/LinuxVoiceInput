@@ -12,6 +12,9 @@
 use libpulse_binding as pulse;
 use libpulse_simple_binding as psimple;
 use lvi_core::audio::{to_target_mono, AudioError, AudioInput};
+use pulse::callbacks::ListResult;
+use pulse::mainloop::standard::{IterateResult, Mainloop};
+use pulse::operation::State as OpState;
 use pulse::sample::Spec;
 use pulse::stream::Direction;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,9 +30,7 @@ pub struct MicInput {
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
     alive: Arc<AtomicBool>,
-    /// 指定采集源（环境变量 LVI_PULSE_SOURCE）；None = 跟随系统默认。
-    /// 系统默认可能被桌面/其它程序切到 `.monitor`（系统输出回环），
-    /// 锁定后 daemon 永远录指定的那支麦。
+    /// 指定采集源（环境变量 LVI_PULSE_SOURCE）；None = 自动解析。
     source: Option<String>,
 }
 
@@ -41,6 +42,85 @@ impl MicInput {
             alive: Arc::new(AtomicBool::new(false)),
             source: std::env::var("LVI_PULSE_SOURCE").ok().filter(|s| !s.is_empty()),
         })
+    }
+}
+
+/// 单次阻塞迭代主循环；错误转采集失败。
+fn pump_iterate(ml: &mut Mainloop) -> Result<(), AudioError> {
+    if let IterateResult::Err(e) = ml.iterate(true) {
+        return Err(AudioError::DeviceUnavailable(format!("主循环迭代失败: {e:?}")));
+    }
+    Ok(())
+}
+
+/// 解析采集源，返回 (源名, 决策依据)。任何发行版 / 任何麦克风通用：
+/// 显式指定 > 系统默认源；默认被切到 `.monitor`（系统输出回环，录到的是
+/// 外放而非人声）时，自动改用第一支真实输入源。
+fn resolve_source(explicit: Option<&str>) -> Result<(String, &'static str), AudioError> {
+    if let Some(name) = explicit {
+        return Ok((name.to_string(), "LVI_PULSE_SOURCE 指定"));
+    }
+    use pulse::context::{Context, FlagSet};
+    use pulse::context::State as CtxState;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let err = |m: String| AudioError::DeviceUnavailable(m);
+    let mut ml = Mainloop::new().ok_or_else(|| err("主循环创建失败".into()))?;
+    let mut cx = Context::new(&ml, "LinuxVoiceInput-probe")
+        .ok_or_else(|| err("PulseAudio 上下文创建失败".into()))?;
+    cx.connect(None, FlagSet::NOFLAGS, None)
+        .map_err(|e| err(format!("PulseAudio 连接失败: {e}")))?;
+    loop {
+        match cx.get_state() {
+            CtxState::Ready => break,
+            CtxState::Failed | CtxState::Terminated => {
+                return Err(err("PulseAudio 连接失败".into()));
+            }
+            _ => pump_iterate(&mut ml)?,
+        }
+    }
+
+    let introspect = cx.introspect();
+    let default_src = Rc::new(RefCell::new(None::<String>));
+    {
+        let cell = Rc::clone(&default_src);
+        let o = introspect.get_server_info(move |info| {
+            *cell.borrow_mut() =
+                info.default_source_name.as_ref().map(|s| s.to_string());
+        });
+        while o.get_state() == OpState::Running {
+            pump_iterate(&mut ml)?;
+        }
+    }
+    let default_name = default_src.borrow().clone().unwrap_or_default();
+    if !default_name.is_empty() && !default_name.ends_with(".monitor") {
+        return Ok((default_name, "系统默认"));
+    }
+    // 默认被切到回环（或缺失）：挑第一支真实输入源
+    let first_real = Rc::new(RefCell::new(None::<String>));
+    {
+        let cell = Rc::clone(&first_real);
+        let o = introspect.get_source_info_list(move |info| {
+            if let ListResult::Item(info) = info {
+                let mut b = cell.borrow_mut();
+                if b.is_none() {
+                    if let Some(name) = info.name.as_ref() {
+                        if !name.ends_with(".monitor") {
+                            *b = Some(name.to_string());
+                        }
+                    }
+                }
+            }
+        });
+        while o.get_state() == OpState::Running {
+            pump_iterate(&mut ml)?;
+        }
+    }
+    let first = first_real.borrow().clone();
+    match first {
+        Some(name) if !name.is_empty() => Ok((name, "系统默认被切到回环，已自动改用第一支真实输入源")),
+        _ => Ok((default_name, "系统默认")),
     }
 }
 
@@ -60,6 +140,15 @@ impl AudioInput for MicInput {
             .spawn(move || {
                 // alive 只由线程自身维护：置位/复位都在线程内，任何退出路径都复位。
                 alive.store(true, Ordering::SeqCst);
+                let (src_name, src_why) = match resolve_source(source.as_deref()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        alive.store(false, Ordering::SeqCst);
+                        return;
+                    }
+                };
+                println!("[mic] 采集源: {src_name}（{src_why}）");
                 let spec = Spec {
                     format: pulse::sample::Format::S16le,
                     rate: 48_000,
@@ -72,21 +161,17 @@ impl AudioInput for MicInput {
                     minreq: 0,
                     fragsize: 2048,
                 };
-                let dev = source.as_deref();
                 let simple = match psimple::Simple::new(
                     None,
                     "LinuxVoiceInput",
                     Direction::Record,
-                    dev,
+                    Some(&src_name),
                     "语音输入",
                     &spec,
                     None,
                     Some(&attr),
                 ) {
-                    Ok(s) => {
-                        println!("[mic] 采集源: {}", dev.unwrap_or("系统默认"));
-                        s
-                    }
+                    Ok(s) => s,
                     Err(e) => {
                         let _ = ready_tx.send(Err(AudioError::DeviceUnavailable(format!(
                             "libpulse 打开失败: {e}"

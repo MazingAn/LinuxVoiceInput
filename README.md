@@ -114,10 +114,10 @@ cargo test --workspace                 # 单元测试（重采样契约/状态�
 
 ## 故障排查：录到的是系统声音而不是人声
 
-`pactl get-default-source` 若指向 `*.monitor`（系统输出回环），daemon 听到
-的就是外放/系统音而非人声，表现为 preedit 出现莫名的词或不出字。daemon
-每次开麦会打印 `[mic] 采集源: …`；用 `start.sh` 启动会自动解析 USB 麦名字
-并以 `LVI_PULSE_SOURCE` 锁定，不受系统默认切换影响。
+若默认输入源被切到 `*.monitor`（系统输出回环），录到的就是外放/系统音。
+daemon 开麦时会自动避开回环源、改用第一支真实输入源，并打印实际采集源
+（`[mic] 采集源: …`）；如需固定某支麦克风，设置 `LVI_PULSE_SOURCE=<源名>`
+（`pactl list short sources` 可查询源名）。
 
 ## 已知限制
 

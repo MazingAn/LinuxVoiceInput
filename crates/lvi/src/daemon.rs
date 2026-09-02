@@ -234,15 +234,19 @@ fn coordinate(
     // 旧话很晚才一次性涌出），因此：尾部长度封顶 DRAFT_SEGMENT，超出的最老
     // 一段顺次「定稿」（识别一次、文本只增）；单调门只作用于尾部。
     const DRAFT_SEGMENT: usize = 25 * 16_000;
-    // 语音电平门限：低于它的纯静音不触发识别（噪声常被幻觉成「没有」一类
-    // 占位词，还会经单调门锁进 preedit 基准）。实测房间噪声 ~0.006、轻声 >0.02。
-    const SPEECH_LEVEL_FLOOR: f32 = 0.02;
+    // 语音唤醒门限：自适应噪声基线（阈值 = 基线×2.5 + 绝对下限），随
+    // 麦克风灵敏度与环境影响自动适应，不预设任何特定硬件。纯静音不触发
+    // 识别——噪声常被幻觉成「没有」一类占位词，还会经单调门锁进基准。
+    const NOISE_EMA: f32 = 0.1;
+    const SPEECH_RATIO: f32 = 2.5;
+    const SPEECH_ABS_FLOOR: f32 = 0.01;
     let mut settled_draft = String::new(); // 已定稿分段文本（只增）
     let mut draft_from = 0usize; // session_audio 中未定稿尾部的起点
     let mut tail_text = String::new(); // 当前尾部最近一次识别文本
     let mut seg_next_id: u64 = 0; // 定稿请求 id（≥1；0 保留给尾部滚动）
     let mut seg_inflight: Option<(u64, usize)> = None;
     let mut speech_seen = false; // 本会话是否出现过语音级电平
+    let mut noise_ref = 0.004f32; // 环境噪声基线（会话内自适应）
     // 终稿代际：每次 finalize 递增，取消（Optimizing 中）也递增作废在途结果，
     // 迟到的旧代结果一律丢弃——防串台进新会话的拼接文本
     let mut final_gen: u64 = 0;
@@ -252,12 +256,14 @@ fn coordinate(
 
     // 会话复位：开新会话前清空全部流式草稿状态
     let reset_draft_state = |settled: &mut String, from: &mut usize, tail: &mut String,
-                             seg: &mut Option<(u64, usize)>, seen: &mut bool| {
+                             seg: &mut Option<(u64, usize)>, seen: &mut bool,
+                             noise: &mut f32| {
         settled.clear();
         *from = 0;
         tail.clear();
         *seg = None;
         *seen = false;
+        *noise = 0.004;
     };
 
     loop {
@@ -270,7 +276,7 @@ fn coordinate(
                     session_audio.clear();
                     pending_draft.clear();
                     reset_draft_state(&mut settled_draft, &mut draft_from, &mut tail_text,
-                        &mut seg_inflight, &mut speech_seen);
+                        &mut seg_inflight, &mut speech_seen, &mut noise_ref);
                     mic.start(audio_tx.clone()).map_err(|e| format!("{e}"))?;
                     session = Session::Recording;
                     audio_dirty = true;
@@ -303,7 +309,7 @@ fn coordinate(
                         session_audio.clear();
                         pending_draft.clear();
                         reset_draft_state(&mut settled_draft, &mut draft_from, &mut tail_text,
-                            &mut seg_inflight, &mut speech_seen);
+                            &mut seg_inflight, &mut speech_seen, &mut noise_ref);
                         mic.start(audio_tx.clone()).map_err(|e| format!("{e}"))?;
                         session = Session::Recording;
                         audio_dirty = true;
@@ -389,8 +395,12 @@ fn coordinate(
                     if let Ok(chunk) = msg {
                         let level = chunk.iter().fold(0f32, |m, &x| m.max(x.abs()));
                         state.lock().unwrap().level = level;
-                        if level >= SPEECH_LEVEL_FLOOR {
-                            speech_seen = true;
+                        if !speech_seen {
+                            if level > noise_ref * SPEECH_RATIO + SPEECH_ABS_FLOOR {
+                                speech_seen = true;
+                            } else {
+                                noise_ref = (1.0 - NOISE_EMA) * noise_ref + NOISE_EMA * level;
+                            }
                         }
                         session_audio.extend_from_slice(&chunk);
                         audio_dirty = true;

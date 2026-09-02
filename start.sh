@@ -2,9 +2,8 @@
 # 日志含听写明文：仅属主可读
 umask 077
 # 语音输入法启动脚本
-# 锁定 USB 麦克风为采集源：系统默认输入可能被桌面/其它程序切到 .monitor
-# （系统输出回环），重插 USB 后名字后缀也会变——每次启动动态解析
-export LVI_PULSE_SOURCE="${LVI_PULSE_SOURCE:-$(pactl list short sources 2>/dev/null | awk '$2 ~ /usb-K66/ && $2 !~ /monitor/ {print $2; exit}')}"
+# daemon 自动避开 .monitor 回环源；如需固定某支麦克风：
+# export LVI_PULSE_SOURCE=你的输入源名（pactl list short sources 查询）
 # 如果已有实例在跑，先停掉
 pkill -x lvi 2>/dev/null
 sleep 0.5
