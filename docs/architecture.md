@@ -120,7 +120,7 @@ IBus 不会递交 preedit/commit，采集是无效的且易与其它输入法冲
 ## 8. 隐私与部署
 
 - 识别与文本全部本地处理；无任何网络行为。
-- 模型资产：`~/models/linux-voice-input/`（见 README「模型准备」）。
+- 模型资产：`~/models/linux-voice-input/`（可用 `LVI_MODELS_DIR` 重定向，文件清单见 README「模型准备」）。
 - 用户配置：`~/.config/linux-voice-input/hotwords.txt`（热词）、
   `post-rules.toml`（自定义替换规则，优先级高于内置口头标点）。
 - 日志含听写明文：`/tmp/lvi-daemon.log`、`/tmp/lvi-ibus-engine.log`

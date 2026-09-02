@@ -181,6 +181,12 @@ impl AsrProvider for Qwen3Provider {
 
 /// 模型资产根目录：~/models/linux-voice-input/。
 pub fn assets_root() -> PathBuf {
+    // 资产根目录：默认 ~/models/linux-voice-input，可整体重定位
+    if let Ok(dir) = std::env::var("LVI_MODELS_DIR") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     Path::new(&home).join("models").join("linux-voice-input")
 }

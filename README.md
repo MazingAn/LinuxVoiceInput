@@ -29,19 +29,34 @@ Linux 下的**本地**语音输入法（Rust + Python）。切换输入源或按
 
 ## 模型准备
 
-识别基于 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 离线模型，
-放在 `~/models/linux-voice-input/`：
+识别基于 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 的离线 ONNX 模型。
+默认放在 `~/models/linux-voice-input/`（可用环境变量 `LVI_MODELS_DIR`
+把整个目录重定位到别处）。
 
-```
-~/models/linux-voice-input/
-├── qwen3-asr-0.6b/                # 终稿引擎（热词支持）
-├── sensevoice-small/2024-07-17/   # 草稿引擎（最快）与降级兜底
-└── silero-vad/silero_vad.onnx     # 语音分段（live/dictate 模式）
-```
+| 模型 | 角色 | 目录 | 必需文件 | 缺失时 |
+|---|---|---|---|---|
+| SenseVoice Small | 草稿引擎（首选） | `sensevoice-small/2024-07-17/` | `model.int8.onnx`、`tokens.txt` | 草稿自动降级为 Qwen3 |
+| Qwen3-ASR 0.6B | 终稿引擎（首选，支持热词） | `qwen3-asr-0.6b/` | `conv_frontend.onnx`、`encoder.int8.onnx`、`decoder.int8.onnx`、`tokenizer/` | 终稿自动降级为 SenseVoice |
+| Silero VAD | 语音分段 | `silero-vad/silero_vad.onnx` | 同名单文件 | 仅 `live`/`dictate` 受影响，**daemon 不需要** |
 
-模型文件请从对应发布方获取（SenseVoice / Qwen3-ASR / Silero-VAD），
-各自许可见 [NOTICE](NOTICE)。任一模型缺失时自动走降级链，两个 ASR 模型
-都缺失则无法启动并给出提示。
+即：**只跑 daemon 至少需要一个 ASR 模型**；两个都装则草稿/终稿各司其职，
+两个都缺则启动失败并提示。
+
+### 下载
+
+- **SenseVoice Small**：[sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases)
+  → `asr-models` 标签 → `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17`，
+  取其中的 `model.int8.onnx` 与 `tokens.txt`
+- **Silero VAD**：同仓库 → `vad-models` 标签 → `silero_vad.onnx`
+- **Qwen3-ASR 0.6B**：sherpa-onnx Releases，或 ModelScope 的导出版
+  （本机验证过：[zengshuishui/Qwen3-ASR-onnx](https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx)）
+
+### 换成自己的模型
+
+任何 sherpa-onnx 兼容的 SenseVoice / Qwen3-ASR 导出模型都可以用：按上表
+的目录与文件名放进去即完成替换（注意 SenseVoice 的版本子目录名
+`2024-07-17` 是路径的一部分）。识别语言可用环境变量 `LVI_LANG` 调整
+（默认 `zh`，仅作用于 SenseVoice，支持 `en`/`ja`/`ko`/`yue`）。
 
 ## 构建与安装
 
