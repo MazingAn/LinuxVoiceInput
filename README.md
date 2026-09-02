@@ -88,21 +88,34 @@ ibus restart
        ▲                     │  └──────────┘  └──────────┘  │
        │ IBus 协议            │  mic 线程 ─ 热键 ─ 药丸渲染    │
        ▼                     └──────────────────────────────┘
-  任意应用的光标                        │ lvi-core 端口（ADR-011）
+  任意应用的光标                        │ lvi-core 端口
                                        ▼
                      sherpa-onnx（SenseVoice / Qwen3-ASR）
 ```
 
-- **lvi-core**：纯领域逻辑——状态机、AsrProvider/AudioInput 端口、后处理规则，
-  不含 I/O，`cargo test --workspace` 即测
-- **lvi-platform-x11**：平台适配——libpulse 麦克风、X11 全局热键、
-  override-redirect 药丸、文本注入
-- **lvi-engine-sherpa**：sherpa-onnx 引擎插件（草稿/终稿/VAD 分段）
-- **engines/ibus**：IBus 引擎薄壳，只做事件翻译（daemon 事件 ↔ preedit/commit）
+## 仓库结构
 
-设计决策见 [docs/architecture.md](docs/architecture.md)，兼容路线
-（IBus → fcitx5 → Wayland）见 [docs/roadmap.md](docs/roadmap.md)。
+```
+├── crates/
+│   ├── lvi-core/            领域核心：会话状态机、AsrProvider/AudioInput 端口、
+│   │                        后处理规则（无 I/O，平台差异不进核心）
+│   ├── lvi/                 应用壳：daemon（主形态）/ live（过渡）/ mic-test / dictate
+│   ├── lvi-platform-x11/    X11 平台适配：libpulse 麦克风、全局热键、药丸窗、文本注入
+│   ├── lvi-engine-sherpa/   识别引擎：SenseVoice（草稿）/ Qwen3-ASR（终稿）/ silero VAD
+│   └── lvi-spike/           引擎与热词通道验证 CLI
+├── engines/ibus/            IBus 输入法引擎（Python 薄壳：daemon 事件 ↔ preedit/commit）
+├── docs/                    architecture.md 现行架构 · roadmap.md 兼容路线 · research/ 竞品调研
+├── scripts/
+│   ├── install-ibus-engine.sh   IBus 引擎安装（用户级，免 root）
+│   └── night/               夜间回归：e2e-once.sh（单轮 E2E）/ sweep.sh（参数扫描）
+└── start.sh                 一键启动 daemon（本机便捷脚本）
+```
 
+- **接口隔离**：核心只面向端口编程；发行版/桌面/引擎差异全部挡在适配层，
+  换声音服务、显示服务或输入法框架都不触碰核心。
+- 详细设计（控制接口协议、识别流水线、适配器契约）见
+  [docs/architecture.md](docs/architecture.md)；兼容路线（IBus → fcitx5 →
+  Wayland）见 [docs/roadmap.md](docs/roadmap.md)。
 ## 开发与测试
 
 ```bash

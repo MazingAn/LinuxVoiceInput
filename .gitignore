@@ -4,7 +4,7 @@
 Cargo.lock.orig
 **/*.rs.bk
 
-# 模型资产不入库（ADR-007：运行时按清单下载）
+# 模型资产不入库（体积原因，见 README「模型准备」）
 assets/
 *.onnx
 *.gguf
