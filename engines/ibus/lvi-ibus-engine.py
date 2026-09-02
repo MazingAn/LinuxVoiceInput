@@ -129,6 +129,7 @@ class Engine(IBus.Engine):
         self.engine_name = engine_name
         self.client = LVIClient(self._dispatch)
         self.client.connect_daemon()
+        GLib.timeout_add_seconds(10, self.heartbeat)
 
     def retire(self):
         """让位于新 Engine 实例：断开 daemon 连接，停止消费事件。
@@ -196,13 +197,25 @@ class Engine(IBus.Engine):
         self.session_active = True
         if not self.client.sock:
             self.client.connect_daemon()
+        self.client.send("engine-on")
         self.client.send("start")
 
     def do_disable(self):
         log.info("engine disabled -> stopping session")
         self.session_active = False
         self.client.send("stop")
+        self.client.send("engine-off")
         self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
+
+    def heartbeat(self):
+        """daemon 重启等意外断连的自愈：重连后按引擎状态恢复会话。"""
+        if self.zombie:
+            return False  # 停止心跳
+        if self.client.sock is None and self.client.connect_daemon():
+            if self.session_active:
+                self.client.send("engine-on")
+                self.client.send("start")
+        return True  # 继续
 
     def do_focus_in(self):
         log.debug("focus in")

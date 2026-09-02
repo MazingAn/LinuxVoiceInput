@@ -81,16 +81,21 @@ lvi 是一个**语音输入法**：用户以语音替代键盘，文字经输入
 
 | 用户动作 | daemon 侧 | IBus API |
 |---|---|---|
-| 切到 lvi 输入源 | `start`（开麦录音） | 激活由框架管理 |
+| 切到 lvi 输入源 | `engine-on` + `start`（开麦录音） | 激活由框架管理 |
+| 切走 lvi 输入源 | `engine-off` | 停用由框架管理 |
 | daemon partial 事件 | — | `update_preedit_text`（内联流式） |
 | 回车（引擎拦截） | `finalize` | — |
 | Esc（引擎拦截） | `cancel` | 清除 preedit |
-| 切走输入源 | `stop`（等效提交） | 停用由框架管理 |
+| 切走输入源（录音中） | `stop`（等效提交） | 停用由框架管理 |
 | daemon final 事件 | — | `commit_text`（光标处上屏） |
 
 适配器是**无业务逻辑的翻译层**。多实例防护：同一进程内新 Engine 实例
 创建时旧实例退役（断开连接、停止消费事件），同一条终稿不会被 commit
-两次。daemon 不可达时不吞键，回车/Esc 原样放行。
+两次。daemon 不可达时不吞键，回车/Esc 原样放行；断线后每 10s 心跳重连，
+按引擎状态恢复会话。
+
+daemon 的全局热键只在 `engine-on`（语音输入源激活）时生效——非激活时
+IBus 不会递交 preedit/commit，采集是无效的且易与其它输入法冲突。
 
 ## 6. 过渡形态与兼容分支
 

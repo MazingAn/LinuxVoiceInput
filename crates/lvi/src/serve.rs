@@ -136,6 +136,7 @@ fn serve_socket(
                                 "start" => "start",
                                 "stop" | "finalize" => "finalize",
                                 "cancel" => "cancel",
+                                "engine-on" | "engine-off" => line.trim(),
                                 _ => continue,
                             };
                             if cmd_tx.send(cmd.into()).is_err() {
@@ -260,6 +261,7 @@ fn coordinate(
     let mut seg_next_id: u64 = 0; // 定稿请求 id（≥1；0 保留给尾部滚动）
     let mut seg_inflight: Option<(u64, usize)> = None;
     let mut speech_seen = false; // 本会话是否出现过语音级电平
+    let mut engine_active = false; // 语音输入源是否处于激活态（引擎上报）
     let mut noise_ref = 0.004f32; // 环境噪声基线（会话内自适应）
     // 终稿代际：每次 finalize 递增，取消（Optimizing 中）也递增作废在途结果，
     // 迟到的旧代结果一律丢弃——防串台进新会话的拼接文本
@@ -283,7 +285,10 @@ fn coordinate(
     loop {
         crossbeam_channel::select! {
             recv(hk_rx) -> _ => match session {
-                Session::Idle => {
+                // 全局热键只在语音输入源激活时生效：否则文字落不进输入框
+                // （IBus 不向非激活引擎递交 preedit/commit），白白采集还会
+                // 与其它输入法的快捷键冲突
+                Session::Idle if engine_active => {
                     if let Some(p) = pill.as_ref() {
                         p.show_bottom_center().map_err(|e| format!("{e}"))?;
                     }
@@ -304,6 +309,9 @@ fn coordinate(
                     emit(&streams, "state", "recording");
                     println!("[rec] recording started (streaming preedit)");
                 }
+                Session::Idle => {
+                    println!("[hotkey] ignored: voice input source not active");
+                }
                 Session::Recording => {
                     // 录音中按热键 = 等效回车（提交润色）
                     if cmd_tx.send("finalize".into()).is_err() {}
@@ -316,6 +324,14 @@ fn coordinate(
                 };
                 match (cmd.as_str(), session) {
                     // 引擎启用（切到 lvi 输入源）：开麦进入录音
+                    ("engine-on", _) => {
+                        engine_active = true;
+                        println!("[engine] voice input source active");
+                    }
+                    ("engine-off", _) => {
+                        engine_active = false;
+                        println!("[engine] voice input source inactive");
+                    }
                     ("start", Session::Idle) => {
                         if let Some(p) = pill.as_ref() {
                             p.show_bottom_center().map_err(|e| format!("{e}"))?;
