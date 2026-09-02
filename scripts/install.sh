@@ -52,7 +52,7 @@ echo
 echo "installed:"
 echo "  binary:   $BIN_DIR/lvi     (subcommand: serve)"
 echo "  ibus:     $IBUS_DIR/lvi/    (engine component registered)"
-echo "  service:  lvi.service       (user unit, enabled + started)"
+echo "  service:  lvi.service       (enabled: autostarts at login, restarts on crash)"
 echo "next steps:"
 echo "  1. GNOME Settings > Keyboard > Input Sources: add 'Voice Input (lvi)'"
 echo "  2. ibus was already running? run: ibus restart"
