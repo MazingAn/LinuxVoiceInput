@@ -33,16 +33,16 @@ pactl set-default-source "$OLD_SRC"
 [ -n "${OLD_VOL:-}" ] && pactl set-sink-volume @DEFAULT_SINK@ "$OLD_VOL"
 
 # ---- 指标提取 ----
-DRAFT_MS=$(grep -o '草稿+ .*（[0-9.]*ms）' "$LOG" | grep -o '[0-9.]*ms' | tr -d 'ms' | awk '{s+=$1;n++} END {if(n>0) printf "%.0f", s/n; else print "NA"}')
-SEGS=$(grep -c '草稿+' "$LOG" 2>/dev/null || true)
-FINAL_MS=$(grep -o '终稿（[0-9.]*ms）' "$LOG" | grep -o '[0-9.]*ms' | tr -d 'ms' | head -1)
+DRAFT_MS=$(grep -o 'draft: ".*" ([0-9.]*ms)' "$LOG" | grep -o '[0-9.]*ms' | tr -d 'ms' | awk '{s+=$1;n++} END {if(n>0) printf "%.0f", s/n; else print "NA"}')
+SEGS=$(grep -c 'draft:' "$LOG" 2>/dev/null || true)
+FINAL_MS=$(grep -o 'final ([0-9.]*ms)' "$LOG" | grep -o '[0-9.]*ms' | tr -d 'ms' | head -1)
 FINAL_MS=${FINAL_MS:-NA}
-FINAL_TEXT=$(grep '^终稿' "$LOG" | sed 's/^终稿（[0-9.]*ms）：//' | head -1)
+FINAL_TEXT=$(grep '^final ' "$LOG" | sed 's/^final ([0-9.]*ms): //' | head -1)
 PANIC=$(grep -c 'panicked' "$LOG" 2>/dev/null || echo 0)
 
 # CER 代理：终稿 vs 参考文本的归一化编辑距离
 CERR="NA"
-if [ -n "${FINAL_TEXT:-}" ] && [ "$FINAL_TEXT" != "${FINAL_TEXT#终稿}" ]; then :; fi
+if [ -n "${FINAL_TEXT:-}" ] && [ "$FINAL_TEXT" != "${FINAL_TEXT#final}" ]; then :; fi
 python3 - "$FINAL_TEXT" "$REF" <<'PY' > /tmp/lvi-cerr 2>/dev/null
 import sys
 final, ref = sys.argv[1], sys.argv[2]

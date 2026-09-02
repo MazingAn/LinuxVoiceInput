@@ -1,18 +1,13 @@
-//! AudioInput 端口与音频基础设施。
+//! 定位：音频采集端口（AudioInput）与共享重采样工具。
 //!
-//! - 实时铁律：采集回调路径只做「写无锁 SPSC 环形缓冲」，不分配 / 不加锁 /
-//!   无系统调用；重采样、混音、VAD 全部在消费线程。
-//! - 环形缓冲溢出策略：丢弃最新样本并计数（听写场景新语音优先）。
-//! - 共享工具：[`resample_to_16k`] 线性重采样（引擎与采集适配共用）。
+//! 功能：16kHz mono 分块交付契约；任意采样率/声道到 16kHz 的线性转换。
 //!
-//! 发行版适配：本端口只约定「交付 16kHz mono 分块」这一件事。
-//! PipeWire 与 PulseAudio 都兼容 libpulse 客户端 API，故当前
-//! lvi-platform-x11 的 MicInput 走 libpulse 即覆盖主流发行版；
-//! 无声音服务的最小系统可另写 ALSA 直连实现，调用方不感知。
+//! 设计原则：采集回调路径零分配、零加锁、零系统调用，重采样与转换全部
+//! 在消费线程；交付窗长必须是重采样因子的整数倍，否则逐窗重采样丢余数、
+//! 相位漂移。端口只约定「交付 16kHz mono 分块」一件事，声音服务差异
+//! （PipeWire/PulseAudio/裸 ALSA）由各实现自行消化。
 
-use serde::{Deserialize, Serialize};
 use crossbeam_channel::Sender;
-use std::sync::Arc;
 
 pub const TARGET_SR: u32 = 16_000;
 
@@ -27,26 +22,9 @@ pub enum AudioError {
 impl core::fmt::Display for AudioError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            AudioError::DeviceUnavailable(s) => write!(f, "音频设备不可用: {s}"),
-            AudioError::StreamError(s) => write!(f, "音频流错误: {s}"),
+            AudioError::DeviceUnavailable(s) => write!(f, "audio device unavailable: {s}"),
+            AudioError::StreamError(s) => write!(f, "audio stream error: {s}"),
         }
-    }
-}
-
-/// 采集溢出计数（可观测性：丢样本应可见而非无声）。
-#[derive(Debug, Default)]
-pub struct OverflowCounter(pub Arc<std::sync::atomic::AtomicU64>);
-
-impl OverflowCounter {
-    pub fn new() -> Self {
-        Self(Arc::new(std::sync::atomic::AtomicU64::new(0)))
-    }
-    pub fn bump(&self) {
-        self.0
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-    pub fn get(&self) -> u64 {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -105,20 +83,12 @@ pub fn resample_to_16k(samples: &[f32], sr: u32) -> Vec<f32> {
     out
 }
 
-/// 采集配置标识（清单/日志用）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AudioDeviceInfo {
-    pub name: String,
-    pub sample_rate: u32,
-    pub channels: u16,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn 混音降采样_立体声到单声道16k() {
+    fn mixdown_stereo_to_mono() {
         // 8kHz 立体声 2 帧 → 16kHz 单声道 4 样本
         let s = vec![0.0, 1.0, 0.5, 0.5];
         let out = to_target_mono(&s, 2, 8_000);
@@ -127,15 +97,15 @@ mod tests {
     }
 
     #[test]
-    fn 重采样_16k直通() {
+    fn resample_passthrough_16k() {
         let s = vec![0.1, 0.2];
         assert_eq!(resample_to_16k(&s, 16_000).len(), 2);
     }
 
     #[test]
-    fn 重采样_48k整窗恰好1024() {
-        // mic 采集适配的交付窗口契约：3072 个 48kHz 样本 → 恰好 1024 个 16kHz
-        // 样本。窗长必须为降采样因子 3 的整数倍，否则逐窗重采样丢余数、相位漂移。
+    fn resample_48k_window_yields_1024() {
+        // capture adapter window contract: 3072 samples at 48kHz -> exactly
+        // 1024 at 16kHz; window must be a multiple of the factor 3.
         let s = vec![0.25f32; 3 * 1024];
         let out = to_target_mono(&s, 1, 48_000);
         assert_eq!(out.len(), 1024);
@@ -143,12 +113,12 @@ mod tests {
     }
 
     #[test]
-    fn 畸形参数不panic() {
-        // sr=0（未知采样率）：混音后原样返回，不发散
-        // （3 个样本按立体声成帧 [0.5,-0.5]→0.0，尾样本不成帧丢弃）
+    fn malformed_inputs_do_not_panic() {
+        // sr=0 (unknown rate): return mono as-is instead of diverging
+        // ([0.5,-0.5] frames to 0.0; trailing unpaired sample dropped)
         let out = to_target_mono(&[0.5, -0.5, 0.5], 2, 0);
         assert_eq!(out, vec![0.0]);
-        // channels=0：按单声道透传，不触发 chunks_exact(0) panic
+        // channels=0: passthrough as mono, no chunks_exact(0) panic
         let out = to_target_mono(&[0.25, 0.75], 0, 16_000);
         assert_eq!(out, vec![0.25, 0.75]);
         // 空输入

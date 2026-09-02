@@ -1,9 +1,10 @@
-//! `lvi live`：过渡形态的独立听写（真实麦克风 + 全局热键 + 文本注入）。
-//! 主推路径是 `lvi daemon` + IBus 引擎；本模式保留用于无 IBus 环境与诊断。
+//! 定位：过渡形态的独立听写（无输入法框架环境 / 诊断用）。
 //!
-//! - 识别全部异步化：草稿线程挂最快引擎，终稿线程挂质量引擎；协调循环
-//!   只收发事件，永不因推理卡顿
-//! - 热键：global-hotkey（Ctrl+Alt+Space，Toggle 语义）；注入走剪贴板粘贴
+//! 功能：热键开关会话、VAD 分段草稿、终稿替换、剪贴板注入；`mic-test`
+//! 采集诊断也在此实现。
+//!
+//! 设计原则：识别全部异步化——草稿/终稿各占专属线程，协调循环只收发
+//! 事件，永不被推理阻塞；注入初始化限时降级，不拖死启动。
 
 use lvi_core::asr::{AsrProvider, ContextHint, TranscribeRequest};
 use lvi_core::session::{Command, InputEvent, Mode, SessionMachine};
@@ -32,8 +33,6 @@ pub struct UiState {
     /// 最近音频块峰值（0..1）。
     pub level: f32,
     pub started_at: Option<Instant>,
-    /// 录音启动时的光标位置（悬浮窗跟随）。
-    pub window_pos: Option<(i32, i32)>,
 }
 
 #[derive(Debug)]
@@ -77,7 +76,7 @@ impl AsyncEngine {
                     {
                         Ok(r) => (id, r.text, r.elapsed),
                         Err(e) => {
-                            eprintln!("engine-{tag} 识别失败: {e}");
+                            eprintln!("engine-{tag} transcribe failed: {e}");
                             (id, String::new(), std::time::Duration::ZERO)
                         }
                     };
@@ -86,10 +85,10 @@ impl AsyncEngine {
                     }
                 }
             })
-            .map_err(|e| format!("线程创建失败: {e}"))?;
+            .map_err(|e| format!("thread spawn failed: {e}"))?;
         ready_rx
             .recv_timeout(Duration::from_secs(15))
-            .map_err(|_| format!("engine-{tag} 加载超时"))??;
+            .map_err(|_| format!("engine-{tag} load timeout"))??;
         Ok(Self { req_tx, res_rx })
     }
 
@@ -103,7 +102,7 @@ pub(crate) fn build_draft() -> Result<Box<dyn AsrProvider>, String> {
     if let Some(p) = SenseVoiceProvider::from_default_assets(4) {
         return Ok(Box::new(p));
     }
-    Ok(Box::new(Qwen3Provider::from_default_assets(4).ok_or("无可用草稿引擎")?))
+    Ok(Box::new(Qwen3Provider::from_default_assets(4).ok_or("no draft engine available")?))
 }
 
 /// 终稿引擎按 `--engine` 选择优先级；首选缺失时自动降级到另一个。
@@ -122,7 +121,7 @@ pub(crate) fn build_final(engine: &str) -> Result<Box<dyn AsrProvider>, String> 
     } else {
         (qwen3, sensevoice)
     };
-    first(4).or_else(|| second(4)).ok_or_else(|| "无可用终稿引擎".to_string())
+    first(4).or_else(|| second(4)).ok_or_else(|| "no final engine available".to_string())
 }
 
 /// 热词表：`~/.config/linux-voice-input/hotwords.txt`，每行一个；
@@ -158,11 +157,11 @@ pub fn run(
     hotwords_cli: Option<String>,
 ) -> Result<(), String> {
     if engine == "sensevoice" {
-        println!("(提示：实时草稿本就由最快的引擎承担；--engine 现仅影响终稿引擎选择)");
+        println!("(note: drafts always use the fastest engine; --engine selects the final engine)");
     }
     let state = Arc::new(Mutex::new(UiState {
         phase: Phase::Idle,
-        hint: "Ctrl+Alt+Space 开始".into(),
+        hint: "Ctrl+Alt+Space to start".into(),
         ..Default::default()
     }));
     let (cmd_tx, cmd_rx) = crossbeam_channel::bounded::<UiCmd>(16);
@@ -177,13 +176,13 @@ pub fn run(
                 let _ = err_tx.send(e);
             }
         })
-        .map_err(|e| format!("线程创建失败: {e}"))?;
+        .map_err(|e| format!("thread spawn failed: {e}"))?;
 
     let _ = gui;
     // cmd_tx 必须存活：它是 select! 里 cmd_rx 臂的发送端，
     // 提前 drop 会让协调循环首轮即认为通道断开而直接退出
     let _cmd_tx_keepalive = cmd_tx;
-    coord.join().map_err(|_| "协调线程崩溃".to_string())?;
+    coord.join().map_err(|_| "coordinator thread crashed".to_string())?;
     err_rx.try_recv().map(Err).unwrap_or(Ok(()))
 }
 
@@ -228,7 +227,7 @@ impl InjectorActor {
                         InjCmd::Clear(d) => inj.clear_draft(&d),
                     };
                     if let Err(e) = r {
-                        eprintln!("注入失败: {e}");
+                        eprintln!("inject failed: {e}");
                     }
                 }
             });
@@ -238,11 +237,11 @@ impl InjectorActor {
         match ready_rx.recv_timeout(timeout) {
             Ok(Ok(())) => Some(Self { cmd_tx }),
             Ok(Err(e)) => {
-                println!("文本注入不可用：{e}（本次会话草稿仅打印）");
+                println!("injector unavailable: {e} (print-only drafts this session)");
                 None
             }
             Err(_) => {
-                println!("文本注入初始化超时（{timeout:?}），本次会话降级为仅打印模式");
+                println!("injector init timed out ({timeout:?}), print-only mode");
                 None
             }
         }
@@ -271,8 +270,8 @@ fn coordinate(
     let draft = AsyncEngine::spawn("draft", build_draft)?;
     let final_engine = engine.to_string();
     let final_eng = AsyncEngine::spawn("final", move || build_final(&final_engine))?;
-    println!("引擎线程就绪：draft=最快引擎 / final={engine}");
-    println!("== 冒烟预检 ==");
+    println!("engines ready: draft=fastest, final={engine}");
+    println!("== smoke probe ==");
     let probes: [(&str, &AsyncEngine); 2] = [("draft", &draft), ("final", &final_eng)];
     for (name, e) in probes {
         e.submit(FINAL_ID.wrapping_add(1), vec![0.0; 16_000], &ContextHint::default());
@@ -283,23 +282,23 @@ fn coordinate(
         println!("  {name}: {}", ok.then(|| "OK").unwrap_or("FAIL"));
     }
 
-    println!("[启动] 加载 VAD…");
+    println!("[init] loading VAD…");
     let mut vad = SpeechSegmenter::from_default_assets()
-        .ok_or("silero VAD 缺失（~/models/linux-voice-input/silero-vad/）")?;
+        .ok_or("silero VAD missing (~/models/linux-voice-input/silero-vad/)")?;
 
-    println!("[启动] 初始化麦克风…");
+    println!("[init] initializing microphone…");
     let mut mic: Box<dyn lvi_core::audio::AudioInput> = make_mic()?;
     let injector = if inject {
-        println!("[启动] 初始化文本注入…（5 秒超时，超时降级为仅打印）");
+        println!("[init] initializing injector (5s timeout, falls back to print-only)");
         InjectorActor::spawn_with_timeout(Duration::from_secs(5))
     } else {
-        println!("(--no-inject：注入关闭，草稿仅打印与 GUI 显示)");
+        println!("(--no-inject: injection disabled, drafts print only)");
         None
     };
 
     let hotwords = load_hotwords(&hotwords_cli);
     if !hotwords.is_empty() {
-        println!("热词表已加载 {} 条（终稿阶段注入）", hotwords.len());
+        println!("loaded {} hotwords (injected at final stage)", hotwords.len());
     }
     let hint_final = ContextHint { hotwords, paragraph: None };
     let hint_plain = ContextHint::default();
@@ -308,21 +307,21 @@ fn coordinate(
         .join(".config/linux-voice-input/post-rules.toml");
     let user_rules = lvi_core::post::load_user_rules(&user_rules_path);
     if !user_rules.is_empty() {
-        println!("用户后处理规则 {} 条（优先于默认口头标点）", user_rules.len());
+        println!("loaded {} user post-rules (precede defaults)", user_rules.len());
         let mut all = user_rules;
         all.extend(post_rules);
         post_rules = all;
     }
 
-    println!("[启动] 注册全局热键…");
+    println!("[init] registering global hotkey…");
     use global_hotkey::{GlobalHotKeyManager, GlobalHotKeyEvent, HotKeyState};
     let manager = GlobalHotKeyManager::new()
-        .map_err(|e| format!("热键管理器失败（需 X11 会话）: {e}"))?;
+        .map_err(|e| format!("hotkey manager failed (X11 required): {e}"))?;
     let hk: global_hotkey::hotkey::HotKey = "ctrl+alt+space"
         .parse()
-        .map_err(|e| format!("热键解析失败: {e}"))?;
-    manager.register(hk).map_err(|e| format!("热键注册失败: {e}"))?;
-    println!("全局热键已注册: Ctrl+Alt+Space（按一下开始，再按提交；GUI ✕ 可取消）");
+        .map_err(|e| format!("hotkey parse failed: {e}"))?;
+    manager.register(hk).map_err(|e| format!("hotkey register failed: {e}"))?;
+    println!("global hotkey registered: Ctrl+Alt+Space (press to start, again to commit)");
 
     let (hk_tx, hk_rx) = crossbeam_channel::bounded::<()>(16);
     std::thread::spawn(move || {
@@ -374,7 +373,7 @@ fn coordinate(
                 seg_received += 1;
                 if let Ok((_id, text, elapsed)) = msg {
                     if !text.is_empty() {
-                        println!("  草稿+ 「{text}」（{elapsed:?}）");
+                        println!("  draft: \"{text}\" ({elapsed:?})");
                         for c in machine.step(InputEvent::PartialText { text: text.clone() }) {
                             if let Command::AppendDraft { text } = c {
                                 if let Some(inj) = injector.as_ref() {
@@ -397,12 +396,12 @@ fn coordinate(
                         // 此时回退采用草稿——宁要粗糙的真话，不要漂亮的胡说。
                         let final_text =
                             if !draft_text.is_empty() && text.chars().count() * 2 < draft_text.chars().count() {
-                                println!("⚠ 终稿异常缩短（{text:?}），回退采用草稿");
+                                println!("warning: final much shorter than draft ({text:?}), using draft");
                                 draft_text.clone()
                             } else {
                                 text.clone()
                             };
-                        println!("终稿（{elapsed:?}）：{final_text}");
+                        println!("final ({elapsed:?}): {final_text}");
                         for c in machine.step(InputEvent::FinalText { text: final_text.clone() }) {
                             if let Command::ReplaceDraft { .. } = c {
                                 if let Some(inj) = injector.as_ref() {
@@ -411,9 +410,9 @@ fn coordinate(
                                 let mut u = state.lock().unwrap();
                                 u.phase = Phase::Idle;
                                 u.draft = final_text.clone();
-                                u.hint = format!("✓ 上屏（编辑距离 {}）", edit_distance(&draft_text, &final_text));
+                                u.hint = format!("✓ committed (edit distance {})", edit_distance(&draft_text, &final_text));
                                 u.started_at = None;
-                                println!("✓ 已替换上屏");
+                                println!("✓ replaced");
                             }
                         }
                     }
@@ -454,9 +453,8 @@ fn handle_cmd(
                 u.draft.clear();
                 u.level = 0.0;
                 u.started_at = Some(Instant::now());
-                u.window_pos = lvi_platform_x11::cursor::cursor_pos();
-                u.hint = "录音中…（再按热键提交，✕ 取消）".into();
-                println!("● 录音中…（草稿将随语音段实时上屏）");
+                u.hint = "Recording… hotkey to commit, X to cancel".into();
+                println!("[rec] recording… drafts stream as segments arrive");
             }
             Command::StopCapture => {
                 let _ = mic.stop();
@@ -476,7 +474,7 @@ fn handle_cmd(
                     if let Ok((_id, text, elapsed)) = draft.res_rx.recv_timeout(Duration::from_secs(30)) {
                         *seg_received += 1;
                         if !text.is_empty() {
-                            println!("  草稿+ 「{text}」（{elapsed:?}）");
+                            println!("  draft: \"{text}\" ({elapsed:?})");
                             for c in machine.step(InputEvent::PartialText { text: text.clone() }) {
                                 if let Command::AppendDraft { text } = c {
                                     if let Some(inj) = injector {
@@ -493,17 +491,17 @@ fn handle_cmd(
                 final_eng.submit(FINAL_ID, req_audio, hint_final);
                 {
                     let mut u = state.lock().unwrap();
-                    u.hint = "清理与润色中…（去口头标点/润稿）".into();
+                    u.hint = "polishing… (punctuation cleanup)".into();
                 }
                 {
                     let mut u = state.lock().unwrap();
                     u.phase = Phase::Optimizing;
-                    u.hint = "整体优化中…".into();
+                    u.hint = "optimizing…".into();
                 }
-                println!("■ 已提交 → 整体优化中…（草稿残余段落随后补齐，但以终稿为准）");
+                println!("[final] submitted → polishing (late drafts may arrive; final wins)");
             }
             Command::AppendDraft { .. } | Command::ReplaceDraft { .. } => {
-                unreachable!("由结果事件路径处理")
+                unreachable!("handled via result event paths")
             }
             Command::ClearDraft { draft } => {
                 if let Some(inj) = injector {
@@ -512,9 +510,9 @@ fn handle_cmd(
                 let mut u = state.lock().unwrap();
                 u.phase = Phase::Idle;
                 u.draft.clear();
-                u.hint = "已取消".into();
+                u.hint = "cancelled".into();
                 u.started_at = None;
-                println!("✕ 已取消并清稿");
+                println!("[cancel] cancelled, draft cleared");
             }
             Command::RunOptimization => {
                 // 终稿请求已在 StopCapture 时经异步终稿线程提交；此命令为
@@ -539,7 +537,7 @@ pub fn mic_test() -> Result<(), String> {
     let mut mic = make_mic()?;
     let (tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(256);
     mic.start(tx).map_err(|e| format!("{e}"))?;
-    println!("采集 3 秒，请对着麦克风说话…");
+    println!("capturing 3 seconds — please speak…");
     let (mut chunks, mut samples, mut peak) = (0u32, 0usize, 0f32);
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
@@ -551,11 +549,11 @@ pub fn mic_test() -> Result<(), String> {
     }
     let ov = mic.overflow();
     mic.stop().map_err(|e| format!("{e}"))?;
-    println!("链路结果：分块 {chunks}，样本 {samples}（16kHz mono），峰值 {peak:.3}，溢出 {ov}");
+    println!("chain: chunks {chunks}, samples {samples} (16kHz mono), peak {peak:.3}, overflow {ov}");
     if peak < 0.01 {
-        println!("⚠ 几乎无信号：请检查麦克风选择/静音");
+        println!("warning: almost no signal — check mic selection/mute");
     } else {
-        println!("✓ 采集链路正常");
+        println!("✓ capture chain OK");
     }
     Ok(())
 }
@@ -575,7 +573,7 @@ fn mic_impl() -> Result<Box<dyn lvi_core::audio::AudioInput>, String> {
 #[cfg(not(feature = "mic"))]
 fn mic_impl() -> Result<Box<dyn lvi_core::audio::AudioInput>, String> {
     Err(
-        "live 模式需要麦克风采集（libpulse）。构建方法：\n  \
+        "live mode requires the mic feature (libpulse). build:\n  \
          sudo apt install -y libpulse-dev pkg-config\n  \
          cargo build --release --features mic"
             .to_string(),

@@ -1,7 +1,11 @@
-//! 文本后处理（竞品调研产出：中文口头标点/指令是听写产品标配）。
+//! 定位：终稿上屏前的文本后处理。
 //!
-//! 纯文本规则、零模型成本，作用于终稿上屏前。忠实性原则：只替换
-//! 明确的口头指令词，不做激进改写；规则数据驱动，可由用户配置扩展。
+//! 功能：中文口头标点替换（句号/逗号/换行…）、用户自定义规则加载、
+//! 多语言幻觉过滤、繁→简统一。
+//!
+//! 设计原则：忠实性——只替换明确的口头指令词，不做激进改写；单遍从左
+//! 到右先到先得，排前的规则（用户规则）优先且其产出不会被后面的规则
+//! 二次改写；规则数据驱动，用户可配。
 
 use serde::{Deserialize, Serialize};
 
@@ -91,7 +95,7 @@ pub fn load_user_rules(path: &std::path::Path) -> Vec<Rule> {
         Ok(c) => c.rules,
         Err(e) => {
             eprintln!(
-                "⚠ 用户后处理规则解析失败（{}），已忽略: {e}",
+                "warning: failed to parse user post-rules ({}), ignored: {e}",
                 path.display()
             );
             Vec::new()
@@ -110,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 口头标点被替换() {
+    fn spoken_punctuation_replaced() {
         let rules = default_rules();
         assert_eq!(apply("今天天气很好句号明天也是问号", &rules), "今天天气很好。明天也是？");
         assert_eq!(apply("第一点逗号内容一顿号内容二冒号注意换行完成", &rules),
@@ -118,13 +122,13 @@ mod tests {
     }
 
     #[test]
-    fn 无指令文本原样() {
+    fn plain_text_untouched() {
         let rules = default_rules();
         assert_eq!(apply("正常的一句话", &rules), "正常的一句话");
     }
 
     #[test]
-    fn 假名谚文被清除而中文保留() {
+    fn foreign_scripts_stripped_chinese_kept() {
         assert_eq!(strip_foreign_scripts("嗯어嗯嗯う喂"), "嗯嗯嗯喂");
         assert_eq!(strip_foreign_scripts("え？为什么"), "？为什么");
         assert_eq!(strip_foreign_scripts("半角ｶﾀｶﾅ也清"), "半角也清");
@@ -132,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn 用户规则优先于默认() {
+    fn user_rules_take_precedence() {
         let rules = [Rule { pattern: "句号".into(), replacement: "。〔自定义〕".into() }];
         let mut all = rules.to_vec();
         all.extend(default_rules());
@@ -140,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn 用户规则产出不被默认规则二次改写() {
+    fn user_rule_output_not_rewritten_by_defaults() {
         // 用户把「换行」替换成含「逗号」字样的文本：单遍重写下不再被默认规则改写
         let rules = [Rule { pattern: "换行".into(), replacement: "这是逗号吗".into() }];
         let mut all = rules.to_vec();

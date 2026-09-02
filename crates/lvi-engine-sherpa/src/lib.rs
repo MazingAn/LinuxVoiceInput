@@ -1,16 +1,13 @@
-//! # lvi-engine-sherpa —— 进程内识别引擎（sherpa-onnx）
+//! # lvi-engine-sherpa —— 识别引擎（sherpa-onnx）
 //!
-//! [`AsrProvider`](lvi_core::asr::AsrProvider) 端口的进程内实现。
-//! 端口约定与 sidecar / HTTP 端点等替代实现见 lvi-core::asr。
+//! 定位：AsrProvider 端口的进程内实现。
 //!
-//! - [`SenseVoiceProvider`]：CPU 实时兜底（实测 RTF 0.018）
-//! - [`Qwen3Provider`]：主引擎，热词词表偏置；热词变更需重建识别器，
-//!   按最近一次热词串缓存
-//! - [`SpeechSegmenter`]：silero VAD 分段（512 样本窗口）
-//! - [`read_wav_16k`]：读 wav 并重采样至 16kHz mono
+//! 功能：[`SenseVoiceProvider`] 草稿引擎（实测 RTF 0.018）、
+//! [`Qwen3Provider`] 终稿引擎（热词词表偏置）、[`SpeechSegmenter`]
+//! silero VAD 分段、[`read_wav_16k`] wav 读取。
 //!
-//! 注意：sherpa-onnx 句柄非 Send——provider 必须在单线程内使用；
-//! 迁移 sidecar/异步时包一层专属线程。
+//! 设计原则：sherpa-onnx 句柄非 Send，provider 必须在单线程内使用；
+//! 热词变更需重建识别器，按最近热词串缓存避免重复构建。
 
 use lvi_core::asr::{AsrError, AsrProvider, ProviderDescriptor, TranscribeRequest, TranscribeResult};
 use lvi_core::audio::TARGET_SR;
@@ -24,7 +21,7 @@ use std::time::Instant;
 
 fn build_recognizer(config: &OfflineRecognizerConfig) -> Result<OfflineRecognizer, AsrError> {
     OfflineRecognizer::create(config)
-        .ok_or_else(|| AsrError::ProviderUnavailable("识别器创建失败".into()))
+        .ok_or_else(|| AsrError::ProviderUnavailable("failed to create recognizer".into()))
 }
 
 fn transcribe_now(
@@ -37,7 +34,7 @@ fn transcribe_now(
     stream
         .get_result()
         .map(|r| r.text)
-        .ok_or_else(|| AsrError::TranscriptionFailed("无结果".into()))
+        .ok_or_else(|| AsrError::TranscriptionFailed("no result".into()))
 }
 
 fn smoke_samples() -> Vec<f32> {
@@ -69,7 +66,6 @@ impl SenseVoiceProvider {
                 id: "sensevoice-cpu".into(),
                 supports_hotwords: false,
                 supports_context_paragraph: false,
-                typical_rtf: 0.018,
             },
         })
     }
@@ -119,7 +115,6 @@ impl Qwen3Provider {
                 id: "qwen3-0.6b-cpu".into(),
                 supports_hotwords: true,
                 supports_context_paragraph: false,
-                typical_rtf: 0.18,
             },
         };
         // 立即构建基线识别器：new() 即完成冒烟，未通过直接报错。
@@ -156,7 +151,7 @@ impl Qwen3Provider {
             cache.1 = Some(build_recognizer(&config)?);
             cache.0 = hotwords.to_string();
         }
-        Ok(f(cache.1.as_ref().expect("上方已构建")))
+        Ok(f(cache.1.as_ref().expect("recognizer built above")))
     }
 }
 
@@ -193,13 +188,8 @@ pub fn assets_root() -> PathBuf {
 /// 读 wav 并线性重采样至 16kHz mono（cpal 采集到位前 spike/CLI 共用）。
 pub fn read_wav_16k(path: &Path) -> Result<Vec<f32>, AsrError> {
     let wave = sherpa_onnx::Wave::read(&path.display().to_string())
-        .ok_or_else(|| AsrError::ProviderUnavailable(format!("读取失败: {}", path.display())))?;
-    Ok(resample_to_16k(wave.samples(), wave.sample_rate() as u32))
-}
-
-/// 线性重采样（实现收敛到 lvi-core::audio，此处兼容保留）。
-pub fn resample_to_16k(samples: &[f32], sr: u32) -> Vec<f32> {
-    lvi_core::audio::resample_to_16k(samples, sr)
+        .ok_or_else(|| AsrError::ProviderUnavailable(format!("failed to read wav: {}", path.display())))?;
+    Ok(lvi_core::audio::resample_to_16k(wave.samples(), wave.sample_rate() as u32))
 }
 
 /// silero VAD 语音分段器。`push` 接受任意长度样本，
@@ -250,7 +240,7 @@ impl SpeechSegmenter {
         };
         // 缓冲 60s：容纳长连续语音（溢出会造成分段异常，实测 5s 不够）。
         let vad = VoiceActivityDetector::create(&config, 60.0)
-            .ok_or_else(|| AsrError::ProviderUnavailable("VAD 加载失败".into()))?;
+            .ok_or_else(|| AsrError::ProviderUnavailable("failed to load VAD".into()))?;
         Ok(Self {
             vad,
             window: Vec::with_capacity(512),
@@ -307,7 +297,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 强制切分_长语音按上限出段() {
+    fn force_split_yields_segment_at_cap() {
         // 无法在单测中加载 VAD 模型——这里验证计数逻辑：since_flush 达上限即清零。
         let mut seg_count = 0;
         let mut since_flush = 0usize;
@@ -324,12 +314,12 @@ mod tests {
     }
 
     #[test]
-    fn 重采样_长度与单调性() {
+    fn resample_length_and_monotonicity() {
         let s: Vec<f32> = (0..1600).map(|i| i as f32 / 1600.0).collect(); // 100ms @16k
-        let up = resample_to_16k(&s, 8_000);
+        let up = lvi_core::audio::resample_to_16k(&s, 8_000);
         assert_eq!(up.len(), 3200);
         assert!(up.windows(2).all(|w| w[0] <= w[1]));
-        let same = resample_to_16k(&s, 16_000);
+        let same = lvi_core::audio::resample_to_16k(&s, 16_000);
         assert_eq!(same.len(), s.len());
     }
 }

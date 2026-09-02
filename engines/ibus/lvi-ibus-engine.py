@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """LinuxVoiceInput 的 IBus 引擎薄壳。
 
-职责仅为三件事的翻译层：
-- 引擎激活 → 连接 lvi daemon 控制接口（UDS/JSON，协议见 README）
-- daemon Partial 事件 → update_preedit_text（光标处内联流式草稿）
-- daemon Final 事件 → commit_text（框架保证光标落点）
-
-不做识别、不做状态管理。换输入法框架（fcitx5 等）= 按同一 socket 协议
+定位：daemon 与 IBus 框架之间的翻译层。
+功能：引擎激活 → 连接 daemon 控制接口（UDS/JSON）并发送 start；
+daemon Partial 事件 → update_preedit_text（光标处内联流式草稿）；
+daemon Final 事件 → commit_text（框架保证光标落点）。
+设计原则：不做识别、不做状态管理；换输入法框架 = 按同一 socket 协议
 另写平级薄壳，daemon 侧零改动。日志：/tmp/lvi-ibus-engine.log
 """
 import gi
@@ -45,10 +44,10 @@ class LVIClient:
                 self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 self.sock.connect(SOCK)
             except Exception as e:  # noqa: BLE001
-                log.warning("daemon 连接失败: %s", e)
+                log.warning("failed to connect daemon: %s", e)
                 self.sock = None
                 return False
-        log.info("daemon 已连接: %s", SOCK)
+        log.info("daemon connected: %s", SOCK)
         threading.Thread(target=self._read_loop, daemon=True).start()
         return True
 
@@ -74,7 +73,7 @@ class LVIClient:
             try:
                 data = sock.recv(4096)
                 if not data:
-                    log.warning("daemon 断开")
+                    log.warning("daemon disconnected")
                     self.close()  # 复位后 send/do_enable 可重连
                     return
                 buf += data
@@ -84,11 +83,11 @@ class LVIClient:
                         try:
                             ev = json.loads(line)
                         except json.JSONDecodeError:
-                            log.warning("坏事件行: %r", line)
+                            log.warning("bad event line: %r", line)
                             continue
                         GLib.idle_add(self.dispatch, ev)
             except Exception as e:  # noqa: BLE001
-                log.exception("读事件异常: %s", e)
+                log.exception("read loop error: %s", e)
                 self.close()
                 return
 
@@ -107,7 +106,7 @@ class LVIClient:
                 log.debug("→ %s", cmd)
                 return True
             except Exception as e:  # noqa: BLE001
-                log.warning("发送 %s 失败: %s，重连重试", cmd, e)
+                log.warning("send %s failed: %s, reconnecting", cmd, e)
                 self.close()
         return False
 
@@ -123,7 +122,7 @@ class Engine(IBus.Engine):
             super().__init__(connection=bus.get_connection(),
                              object_path=obj_path,
                              has_focus_id=True)
-            log.info("ibus 支持焦点 id")
+            log.info("ibus supports focus id")
         else:
             super().__init__(connection=bus.get_connection(),
                              object_path=obj_path)
@@ -137,7 +136,7 @@ class Engine(IBus.Engine):
         self.zombie = True
         self.session_active = False
         self.client.close()
-        log.info("实例退役（新实例接替）")
+        log.info("instance retired (superseded)")
 
     def _dispatch(self, ev):
         if self.zombie:
@@ -155,7 +154,7 @@ class Engine(IBus.Engine):
             self.preedit = ""
             self.session_active = False
             self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
-            log.info("已 commit: %s", text)
+            log.info("committed: %s", text)
         elif t == "state":
             log.info("daemon state: %s", text)
             if text == "recording":
@@ -174,33 +173,33 @@ class Engine(IBus.Engine):
         # 录音会话中：回车=提交润色，Esc=取消；其余按键原样放行。
         if self.session_active:
             if keyval in (0xFF0D, 0xFF8D):  # Return / KP_Enter
-                log.info("拦截回车 → 提交润色")
+                log.info("Enter intercepted -> finalize")
                 if self.client.send("finalize"):
                     return True
                 # daemon 不可达：不吞键，放行回车并复位会话态
-                log.warning("finalize 发送失败，回车放行")
+                log.warning("finalize send failed, passing Enter through")
                 self.session_active = False
                 return False
             if keyval == 0xFF1B:  # Escape
-                log.info("拦截 Esc → 取消")
+                log.info("Esc intercepted -> cancel")
                 if self.client.send("cancel"):
                     self.session_active = False
                     self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
                     return True
-                log.warning("cancel 发送失败，Esc 放行")
+                log.warning("cancel send failed, passing Esc through")
                 self.session_active = False
                 return False
         return False
 
     def do_enable(self):
-        log.info("引擎启用 → 请求开始会话")
+        log.info("engine enabled -> starting session")
         self.session_active = True
         if not self.client.sock:
             self.client.connect_daemon()
         self.client.send("start")
 
     def do_disable(self):
-        log.info("引擎停用 → 请求结束会话")
+        log.info("engine disabled -> stopping session")
         self.session_active = False
         self.client.send("stop")
         self.update_preedit_text(IBus.Text.new_from_string(""), 0, False)
@@ -223,7 +222,7 @@ class Factory(IBus.Factory):
     def do_create_engine(self, engine_name):
         self.count += 1
         obj_path = f"/org/lvi/Input/Engine/{self.count}"
-        log.info("创建引擎 %s @ %s", engine_name, obj_path)
+        log.info("create engine %s @ %s", engine_name, obj_path)
         engine = Engine(self.bus, obj_path, engine_name)
         if self.current is not None and self.current is not engine:
             self.current.retire()
@@ -236,7 +235,7 @@ class IMApp:
         self.mainloop = GLib.MainLoop()
         self.bus = IBus.Bus()
         if not self.bus.is_connected():
-            log.error("无法连接 ibus-daemon")
+            log.error("failed to connect to ibus-daemon")
             raise SystemExit(1)
         self.bus.connect("disconnected", lambda _b: self.mainloop.quit())
         self.factory = Factory(self.bus)
@@ -250,5 +249,5 @@ class IMApp:
 
 
 if __name__ == "__main__":
-    log.info("lvi ibus engine 启动")
+    log.info("lvi ibus engine started")
     IMApp(exec_by_ibus=True).run()

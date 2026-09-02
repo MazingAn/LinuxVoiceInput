@@ -1,13 +1,10 @@
-//! 药丸状态组件：输入法形态的顶层组件，非窗口级 GUI。
+//! 定位：录音/润色状态的顶层指示组件（药丸），非窗口级 GUI。
 //!
-//! 实现：X11 **override-redirect** 组件 + tiny-skia 软渲染 + XPutImage 上屏。
-//! - override_redirect：窗口管理器完全不管理——永不夺焦点、永不被压栈，
-//!   这是 fcitx5/ibus 候选窗的同款机制（核心诉求：目标窗口焦点不丢）
-//! - 点击事件由组件自身接收（ButtonPress 派发到指针下的窗口），焦点不动：
-//!   点药丸主体=提交/开始，点右侧 ✕=取消
-//! - 渲染：RGBA 内存缓冲（tiny-skia 圆角矩形/圆点/电平条）→ BGRA → put_image
+//! 功能：脉冲红点、实时电平条、润色 spinner；点击主体=开始/提交，✕=取消。
 //!
-//! v1 无文本（状态由 preedit 在应用内呈现）；纯图形：脉冲红点+电平条+✕+spinner。
+//! 设计原则：override-redirect 让窗口管理器完全不管理——永不夺焦点、
+//! 永不被压栈（fcitx5/ibus 候选窗同款机制），焦点始终留在用户目标应用；
+//! 渲染为 tiny-skia 软缓冲 → XPutImage，无字体无依赖。
 
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -29,7 +26,6 @@ pub enum PillPhase {
     Hidden,
     Recording,
     Optimizing,
-    Done,
 }
 
 #[derive(Debug)]
@@ -80,7 +76,7 @@ pub struct PillOverlay {
 impl PillOverlay {
     /// 创建 override-redirect 组件（初始 unmapped，屏幕外）。失败返回 Err。
     pub fn new() -> Result<Self, String> {
-        let (conn, screen_num) = x11rb::connect(None).map_err(|e| format!("X11 连接失败: {e}"))?;
+        let (conn, screen_num) = x11rb::connect(None).map_err(|e| format!("X11 connect failed: {e}"))?;
         let conn = Arc::new(conn);
         let root = conn.setup().roots[screen_num].root;
 
@@ -106,7 +102,7 @@ impl PillOverlay {
         let colormap = if has_alpha {
             let cm = conn.generate_id().map_err(|e| format!("{e}"))?;
             conn.create_colormap(ColormapAlloc::NONE, cm, root, visual_id)
-                .map_err(|e| format!("创建 colormap 失败: {e}"))?;
+                .map_err(|e| format!("create colormap failed: {e}"))?;
             Some(cm)
         } else {
             None
@@ -133,7 +129,7 @@ impl PillOverlay {
             visual_id,
             &aux,
         )
-        .map_err(|e| format!("创建组件失败: {e}"))?;
+        .map_err(|e| format!("create window failed: {e}"))?;
 
         let gc = conn.generate_id().map_err(|e| format!("{e}"))?;
         conn.create_gc(gc, window, &CreateGCAux::new())
@@ -290,7 +286,7 @@ impl PillOverlay {
     fn render_upload(&self) -> Result<(), String> {
         let st = self.state.lock().unwrap();
         let mut px = tiny_skia::Pixmap::new(PILL_W as u32, PILL_H as u32)
-            .ok_or("pixmap 创建失败")?;
+            .ok_or("failed to create pixmap")?;
         let now = self.render_clock.elapsed().as_secs_f32();
         let anim = 0.5 + 0.5 * (now * std::f32::consts::TAU * 1.2).sin();
         let cy = PILL_H as f32 / 2.0;
@@ -354,17 +350,6 @@ impl PillOverlay {
                     );
                 }
             }
-            PillPhase::Done => {
-                let mut ok = tiny_skia::Paint::default();
-                ok.set_color_rgba8(80, 190, 120, 255);
-                fill_circle(
-                    &mut px,
-                    x + 8.0,
-                    cy,
-                    8.0,
-                    (80, 190, 120, 255),
-                );
-            }
         }
 
         // RGBA → BGRA
@@ -386,7 +371,7 @@ impl PillOverlay {
                 self.depth,
                 bgra.as_slice(),
             )
-            .map_err(|e| format!("put_image 失败: {e}"))?;
+            .map_err(|e| format!("put_image failed: {e}"))?;
         self.conn.flush().map_err(|e| format!("{e}"))
     }
 }

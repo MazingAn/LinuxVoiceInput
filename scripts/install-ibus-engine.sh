@@ -10,5 +10,5 @@ chmod +x "$DEST/lvi/lvi-ibus-engine.py"
 # 组件 exec 路径指向安装后的稳定位置
 sed -i "s|$REPO/engines/ibus/lvi-ibus-engine.py|$DEST/lvi/lvi-ibus-engine.py|" "$DEST/component/lvi.xml"
 ibus write-cache --system 2>/dev/null || true
-echo "已安装。重启 ibus 生效：ibus restart"
-echo "然后把「语音输入 (lvi)」加入 GNOME 输入源，或用热键 Ctrl+Alt+Space 切换。"
+echo "installed. restart ibus to apply: ibus restart"
+echo "then add 'Voice Input (lvi)' to GNOME input sources, or press Ctrl+Alt+Space."

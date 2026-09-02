@@ -1,15 +1,11 @@
-//! AsrProvider 端口：识别引擎的可替换边界。
+//! 定位：识别引擎的可替换端口（AsrProvider）与静态降级链。
 //!
-//! 一个端口对应三类发行环境下的实现方式：
-//! - 进程内插件（当前，`lvi-engine-sherpa`）：模型在本地，零网络依赖
-//! - sidecar 子进程（预留）：引擎崩溃不拖垮宿主；请求/结果类型已可序列化，
-//!   迁移时以消息为界即可
-//! - HTTP 端点（预留）：远程 GPU / 本地装不下模型的精简发行版的出路
+//! 功能：请求/结果/能力声明类型、健康预检、按链序自动降级。
 //!
-//! 能力协商：引擎经 `ProviderDescriptor` 声明自己支持的通道
-//! （hotwords 词表 / 自然语言段落），调用方据此降级注入方式，不做硬依赖。
-//!
-//! 约定：音频一律 16kHz mono f32；同步语义（调用方在专属线程内使用）。
+//! 设计原则：音频一律 16kHz mono f32，同步语义（调用方在专属线程使用）；
+//! 能力经 ProviderDescriptor 协商而非硬依赖；某跳失败自动落下一跳，
+//! 调用方无感知。端口对三类实现等价开放：进程内插件（当前）、sidecar
+//! 子进程（类型已可序列化，迁移以消息为界）、HTTP 端点（远程 GPU 场景）。
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -43,8 +39,6 @@ pub struct ProviderDescriptor {
     pub id: String,
     pub supports_hotwords: bool,
     pub supports_context_paragraph: bool,
-    /// 实测典型 RTF（实时率），供路由预估耗时。
-    pub typical_rtf: f32,
 }
 
 #[derive(Debug)]
@@ -58,8 +52,8 @@ pub enum AsrError {
 impl core::fmt::Display for AsrError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            AsrError::ProviderUnavailable(s) => write!(f, "provider 不可用: {s}"),
-            AsrError::TranscriptionFailed(s) => write!(f, "识别失败: {s}"),
+            AsrError::ProviderUnavailable(s) => write!(f, "provider unavailable: {s}"),
+            AsrError::TranscriptionFailed(s) => write!(f, "transcription failed: {s}"),
         }
     }
 }
@@ -81,10 +75,6 @@ impl AsrRouter {
         Self { chain }
     }
 
-    pub fn descriptors(&self) -> Vec<ProviderDescriptor> {
-        self.chain.iter().map(|p| p.descriptor()).collect()
-    }
-
     /// 全链冒烟预检，返回 (provider_id, 结果)。启动时调用。
     pub fn preflight(&self) -> Vec<(String, Result<(), AsrError>)> {
         self.chain
@@ -101,7 +91,7 @@ impl AsrRouter {
                 Err(e) => last = Some(e),
             }
         }
-        Err(last.unwrap_or(AsrError::ProviderUnavailable("降级链为空".into())))
+        Err(last.unwrap_or(AsrError::ProviderUnavailable("fallback chain is empty".into())))
     }
 }
 
@@ -137,7 +127,6 @@ mod tests {
                 id: self.id.clone(),
                 supports_hotwords: true,
                 supports_context_paragraph: false,
-                typical_rtf: 0.2,
             }
         }
         fn health_check(&self) -> Result<(), AsrError> {
@@ -162,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn 降级链_首跳失败落次跳() {
+    fn fallback_chain_falls_to_next_on_failure() {
         let router = AsrRouter::new(vec![
             Box::new(Fake::failing("qwen3")),
             Box::new(Fake::ok("sensevoice")),
@@ -171,12 +160,12 @@ mod tests {
             samples: vec![0.0; 16],
             context: None,
         };
-        let r = router.transcribe(&req).expect("次跳应成功");
+        let r = router.transcribe(&req).expect("next hop should succeed");
         assert_eq!(r.provider_id, "sensevoice");
     }
 
     #[test]
-    fn 降级链_全跳失败返回末次错误() {
+    fn fallback_chain_all_failed_returns_last_error() {
         let router = AsrRouter::new(vec![Box::new(Fake::failing("a")), Box::new(Fake::failing("b"))]);
         let req = TranscribeRequest {
             samples: vec![],

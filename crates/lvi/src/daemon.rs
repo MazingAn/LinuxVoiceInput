@@ -1,4 +1,11 @@
-//! `lvi daemon`：常驻语音输入服务。
+//! 定位：常驻语音输入服务，产品主形态。
+//!
+//! 功能：UDS 控制接口、流式草稿（静音门 + 分段定稿 + 尾部滚动）、终稿
+//! ≤18s 分块润色（热词/口头标点/繁简/防幻觉护栏）、全局热键、药丸渲染。
+//!
+//! 设计原则：协调线程是唯一状态拥有者，永不被推理与慢客户端阻塞；
+//! 会话状态即唯一事实源（音频、草稿、终稿都以它把关）；瞬时故障降级
+//! 为事件，不杀死进程。
 //!
 //! 交互模型（输入法标准形态）：
 //! 1. **热键门控**：Ctrl+Alt+Space 进入录音模式；不按就绝不录音
@@ -27,7 +34,7 @@ use std::time::{Duration, Instant};
 pub fn run(engine: &str, gui: bool, hotwords_cli: Option<String>) -> Result<(), String> {
     let state = Arc::new(Mutex::new(UiState {
         phase: Phase::Idle,
-        hint: "Ctrl+Alt+Space 开始语音输入".into(),
+        hint: "Ctrl+Alt+Space to start".into(),
         ..Default::default()
     }));
     let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
@@ -46,9 +53,9 @@ pub fn run(engine: &str, gui: bool, hotwords_cli: Option<String>) -> Result<(), 
                 let _ = err_tx.send(e);
             }
         })
-        .map_err(|e| format!("线程创建失败: {e}"))?;
+        .map_err(|e| format!("thread spawn failed: {e}"))?;
 
-    coord.join().map_err(|_| "协调线程崩溃".to_string())?;
+    coord.join().map_err(|_| "coordinator thread crashed".to_string())?;
     err_rx.try_recv().map(Err).unwrap_or(Ok(()))
 }
 
@@ -60,7 +67,7 @@ fn socket_path() -> Result<PathBuf, String> {
     // 只落在 XDG_RUNTIME_DIR（systemd 下 0700、tmpfs 按用户隔离）：
     // 这是本地 IPC 的信任边界，回退 /tmp 会让任意本地用户可伪装 daemon
     let runtime = std::env::var("XDG_RUNTIME_DIR")
-        .map_err(|_| "XDG_RUNTIME_DIR 未设置（需图形会话环境），拒绝以不安全路径启动".to_string())?;
+        .map_err(|_| "XDG_RUNTIME_DIR not set (graphical session required); refusing unsafe socket path".to_string())?;
     Ok(PathBuf::from(runtime).join("lvi-input.sock"))
 }
 
@@ -95,11 +102,11 @@ fn serve_socket(
     let path = socket_path()?;
     let _ = std::fs::remove_file(&path);
     let listener =
-        UnixListener::bind(&path).map_err(|e| format!("控制接口监听失败 {path:?}: {e}"))?;
+        UnixListener::bind(&path).map_err(|e| format!("failed to bind control socket {path:?}: {e}"))?;
     // 仅属主可读写：事件流里含听写文本，且命令端可驱动注入
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("设置 socket 权限失败: {e}"))?;
-    println!("[启动] 控制接口: {path:?}（0600）");
+        .map_err(|e| format!("failed to chmod control socket: {e}"))?;
+    println!("[init] control socket: {path:?} (0600)");
     std::thread::Builder::new()
         .name("lvi-ctl".into())
         .spawn(move || {
@@ -156,18 +163,18 @@ fn coordinate(
     pill: Option<PillOverlay>,
     state: Arc<Mutex<UiState>>,
 ) -> Result<(), String> {
-    println!("[启动] 加载识别引擎…（草稿与终稿均为 {engine}，SenseVoice 仅作降级兜底）");
+    println!("[init] loading engines (draft/final={engine}; SenseVoice as fallback)");
     let draft = AsyncEngine::spawn("draft", crate::live::build_draft)?;
     let final_engine = engine.to_string();
     let final_eng = AsyncEngine::spawn("final", move || crate::live::build_final(&final_engine))?;
-    println!("== 识别线程就绪 ==");
+    println!("== engines ready ==");
 
-    println!("[启动] 初始化麦克风…（会话激活后才采集）");
+    println!("[init] microphone ready (capture starts per session)");
     let mut mic: Box<dyn lvi_core::audio::AudioInput> = make_mic()?;
 
     let hotwords = load_hotwords(&hotwords_cli);
     if !hotwords.is_empty() {
-        println!("热词表已加载 {} 条（终稿注入）", hotwords.len());
+        println!("loaded {} hotwords (final stage)", hotwords.len());
     }
     let hint_final = ContextHint {
         hotwords,
@@ -181,7 +188,7 @@ fn coordinate(
             .join(".config/linux-voice-input/post-rules.toml"),
     );
     if !user_rules.is_empty() {
-        println!("用户后处理规则 {} 条", user_rules.len());
+        println!("loaded {} user post-rules", user_rules.len());
         let mut all = user_rules;
         all.extend(post_rules);
         post_rules = all;
@@ -197,12 +204,12 @@ fn coordinate(
     // 热键：门控录音会话
     use global_hotkey::{GlobalHotKeyManager, GlobalHotKeyEvent, HotKeyState};
     let manager = GlobalHotKeyManager::new()
-        .map_err(|e| format!("热键管理器失败（需 X11 会话）: {e}"))?;
+        .map_err(|e| format!("hotkey manager failed (X11 required): {e}"))?;
     let hk: global_hotkey::hotkey::HotKey = "ctrl+alt+space"
         .parse()
-        .map_err(|e| format!("热键解析失败: {e}"))?;
-    manager.register(hk).map_err(|e| format!("热键注册失败: {e}"))?;
-    println!("全局热键已注册: Ctrl+Alt+Space（开始语音输入；录音中按下=提交润色）");
+        .map_err(|e| format!("hotkey parse failed: {e}"))?;
+    manager.register(hk).map_err(|e| format!("hotkey register failed: {e}"))?;
+    println!("global hotkey registered: Ctrl+Alt+Space (start; press again to commit)");
     let (hk_tx, hk_rx) = crossbeam_channel::bounded::<()>(16);
     std::thread::spawn(move || {
         for ev in GlobalHotKeyEvent::receiver() {
@@ -285,10 +292,10 @@ fn coordinate(
                         u.phase = Phase::Recording;
                         u.draft.clear();
                         u.started_at = Some(Instant::now());
-                        u.hint = "录音中… 回车上屏 · Esc 取消".into();
+                        u.hint = "recording… Enter to commit, Esc to cancel".into();
                     }
                     emit(&streams, "state", "recording");
-                    println!("● 录音开始（流式 preedit 中）");
+                    println!("[rec] recording started (streaming preedit)");
                 }
                 Session::Recording => {
                     // 录音中按热键 = 等效回车（提交润色）
@@ -318,14 +325,14 @@ fn coordinate(
                             u.phase = Phase::Recording;
                             u.draft.clear();
                             u.started_at = Some(Instant::now());
-                            u.hint = "录音中… 回车上屏 · Esc 取消".into();
+                            u.hint = "recording… Enter to commit, Esc to cancel".into();
                         }
                         emit(&streams, "state", "recording");
-                        println!("● 录音开始（流式 preedit 中）");
+                        println!("[rec] recording started (streaming preedit)");
                     }
                     // 回车或切走输入源：停止采集 → 全音频润色上屏
                     ("finalize", Session::Recording) | ("stop", Session::Recording) => {
-                        mic_on_off(&mut mic, false);
+                        let _ = mic.stop();
                         while let Ok(chunk) = audio_rx.try_recv() {
                             session_audio.extend_from_slice(&chunk);
                         }
@@ -333,10 +340,10 @@ fn coordinate(
                         {
                             let mut u = state.lock().unwrap();
                             u.phase = Phase::Optimizing;
-                            u.hint = "润色中…".into();
+                            u.hint = "polishing…".into();
                         }
                         emit(&streams, "state", "optimizing");
-                        println!("↵ 回车 → 润色中…");
+                        println!("[commit] Enter → polishing…");
                         let mut req_audio = std::mem::take(&mut session_audio);
                         // 长会话分块润色：终稿引擎整段吃长音频会被 decoder 截断成
                         // 幻觉/空文本，拆 ≤18s 逐块顺序润色，final 分支收割
@@ -347,7 +354,7 @@ fn coordinate(
                         final_texts.clear();
                         if req_audio.len() > FINAL_CHUNK {
                             println!(
-                                "  长音频 {}s → {} 块润色",
+                                "  long audio {}s → {} polish chunks",
                                 req_audio.len() / 16_000,
                                 req_audio.len().div_ceil(FINAL_CHUNK)
                             );
@@ -368,23 +375,23 @@ fn coordinate(
                         {
                             let mut u = state.lock().unwrap();
                             u.phase = Phase::Idle;
-                            u.hint = "已取消".into();
+                            u.hint = "cancelled".into();
                             u.started_at = None;
                         }
-                        println!("✕ 已取消");
+                        println!("[cancel] cancelled");
                     }
                     ("cancel", _) => {
-                        mic_on_off(&mut mic, false);
+                        let _ = mic.stop();
                         session = Session::Idle;
                         emit(&streams, "cancelled", "");
                         {
                             let mut u = state.lock().unwrap();
                             u.phase = Phase::Idle;
                             u.draft.clear();
-                            u.hint = "已取消".into();
+                            u.hint = "cancelled".into();
                             u.started_at = None;
                         }
-                        println!("✕ 已取消");
+                        println!("[cancel] cancelled");
                     }
                     _ => {}
                 }
@@ -412,19 +419,19 @@ fn coordinate(
                 // 录音中定期打印采集状态（诊断用，5s 一次防刷屏）
                 if session == Session::Recording && tick_count % 50 == 0 {
                     let level = state.lock().unwrap().level;
-                    println!("  [mic] 电平 {:.4} | 采样 {}", level, session_audio.len());
+                    println!("  [mic] level {:.4} | samples {}", level, session_audio.len());
                 }
                 // 麦克风线程意外死亡（设备拔出/服务重启）：结束会话而非僵死，
                 // 也避免下次 start 报「采集已在运行」后 `?` 杀死整个 daemon
                 if session == Session::Recording && !mic.is_alive() {
-                    println!("✕ 麦克风采集线程已退出，结束会话");
+                    println!("[mic] capture thread exited, ending session");
                     let _ = mic.stop();
                     session = Session::Idle;
                     emit(&streams, "cancelled", "");
                     {
                         let mut u = state.lock().unwrap();
                         u.phase = Phase::Idle;
-                        u.hint = "麦克风不可用，会话已结束".into();
+                        u.hint = "microphone unavailable, session ended".into();
                         u.started_at = None;
                     }
                 }
@@ -439,7 +446,7 @@ fn coordinate(
                         draft.submit(seg_next_id, seg, &hint_plain);
                         seg_inflight = Some((seg_next_id, DRAFT_SEGMENT));
                         println!(
-                            "  草稿定稿一段 {}s（已定 {}s）",
+                            "  draft: settled a {}s segment ({}s settled)",
                             DRAFT_SEGMENT / 16_000,
                             tail_start / 16_000
                         );
@@ -479,7 +486,7 @@ fn coordinate(
             recv(draft.res_rx) -> msg => {
                 // 引擎线程退出（panic 后发送端销毁）：干净退出而非 100% CPU 忙转
                 let Ok((id, text, elapsed)) = msg else {
-                    return Err("草稿引擎线程已退出".into());
+                    return Err("draft engine thread exited".into());
                 };
                 let text = post::strip_foreign_scripts(&text);
                 if id > 0 {
@@ -500,7 +507,7 @@ fn coordinate(
                         continue; // 会话已结束，丢弃迟到滚动结果
                     }
                     if !text.is_empty() && text.chars().count() >= tail_text.chars().count() {
-                        println!("  preedit⟳ 「{text}」（{elapsed:?}）");
+                        println!("  preedit: \"{text}\" ({elapsed:?})");
                         tail_text = text;
                     }
                 }
@@ -515,13 +522,13 @@ fn coordinate(
                     {
                         let mut u = state.lock().unwrap();
                         u.draft = full;
-                        u.hint = "录音中… 回车上屏 · Esc 取消".into();
+                        u.hint = "recording… Enter to commit, Esc to cancel".into();
                     }
                 }
             }
             recv(final_eng.res_rx) -> msg => {
                 let Ok((id, text, _elapsed)) = msg else {
-                    return Err("终稿引擎线程已退出".into());
+                    return Err("final engine thread exited".into());
                 };
                 if id != final_gen {
                     continue; // 已取消/过期会话的迟到结果，整代作废
@@ -544,29 +551,21 @@ fn coordinate(
                 if has_content(&pending_draft)
                     && text.chars().count() * 2 < pending_draft.chars().count()
                 {
-                    println!("⚠ 终稿异常缩短（{text:?}），回退采用 preedit");
+                    println!("warning: final much shorter than draft ({text:?}), using preedit");
                     text = pending_draft.clone();
                 }
-                println!("✓ 上屏：{text}");
+                println!("✓ committed: {text}");
                 emit(&streams, "final", &text);
                 {
                     let mut u = state.lock().unwrap();
                     u.phase = Phase::Idle;
                     u.draft = text.clone();
-                    u.hint = format!("✓ 已上屏（{} 块）", final_texts.len());
+                    u.hint = format!("✓ committed ({} chunks)", final_texts.len());
                     u.started_at = None;
                 }
                 final_texts.clear();
             }
         }
-    }
-}
-
-fn mic_on_off(mic: &mut Box<dyn lvi_core::audio::AudioInput>, on: bool) {
-    if on {
-        let _ = mic; // 启动经 start()；此处预留对称接口
-    } else {
-        let _ = mic.stop();
     }
 }
 
