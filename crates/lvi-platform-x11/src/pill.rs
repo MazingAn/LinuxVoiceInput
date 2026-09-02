@@ -17,9 +17,11 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 
-const PILL_W: i32 = 216;
-const PILL_H: i32 = 52;
-const RADIUS: i32 = 26;
+const PILL_W: i32 = 112;
+const PILL_H: i32 = 30;
+const RADIUS: i32 = 15;
+/// 右侧 ✕ 命中区宽度（点击 = 取消会话）
+const X_ZONE: i32 = 24;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PillPhase {
@@ -34,6 +36,21 @@ pub enum PillEvent {
     Toggle,
     /// 点击 ✕：取消
     Cancel,
+}
+
+fn draw_x(px: &mut tiny_skia::Pixmap, cx: f32, cy: f32) {
+    let a = 3.2;
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(cx - a, cy - a);
+    pb.line_to(cx + a, cy + a);
+    pb.move_to(cx - a, cy + a);
+    pb.line_to(cx + a, cy - a);
+    if let Some(path) = pb.finish() {
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color_rgba8(168, 168, 176, 235);
+        let stroke = tiny_skia::Stroke { width: 1.6, ..Default::default() };
+        px.stroke_path(&path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+    }
 }
 
 fn fill_circle(
@@ -153,7 +170,7 @@ impl PillOverlay {
                 let X11Event::ButtonPress(ev) = event else { continue };
                 // event_x/event_y 本就是相对组件窗口的坐标，直接用
                 let rel_x = ev.event_x;
-                let evt = if rel_x > PILL_W as i16 - 34 {
+                let evt = if rel_x > (PILL_W - X_ZONE) as i16 {
                     PillEvent::Cancel
                 } else {
                     PillEvent::Toggle
@@ -290,7 +307,7 @@ impl PillOverlay {
         let now = self.render_clock.elapsed().as_secs_f32();
         let anim = 0.5 + 0.5 * (now * std::f32::consts::TAU * 1.2).sin();
         let cy = PILL_H as f32 / 2.0;
-        let mut x = 16.0_f32;
+        let mut x = 12.0_f32;
 
         // 深色药丸背景：中间矩形 + 两端半圆（stadium）
         let r = RADIUS as f32;
@@ -311,23 +328,23 @@ impl PillOverlay {
                 dot.set_color_rgba8(235, 70, 70, 255);
                 fill_circle(
                     &mut px,
-                    x + 7.0,
+                    x + 5.0,
                     cy,
-                    6.5 + 1.5 * anim,
+                    4.0 + 1.1 * anim,
                     (235, 70, 70, 255),
                 );
-                x += 24.0;
-                // 电平条 ×7
+                x += 15.0;
+                // 电平条 ×5
                 let level = st.level.clamp(0.02, 1.0);
-                for i in 0..7 {
-                    let h = 4.0_f32
-                        + 16.0 * level
+                for i in 0..5 {
+                    let h = 3.0_f32
+                        + 12.0 * level
                             * (0.55
                                 + 0.45 * (now * 6.0 + i as f32 * 1.1).sin().abs());
                     let rect = tiny_skia::Rect::from_xywh(
-                        x + i as f32 * 7.0 - 1.25,
+                        x + i as f32 * 6.0 - 1.0,
                         cy - h / 2.0,
-                        2.5,
+                        2.0,
                         h,
                     )
                     .ok_or("rect")?;
@@ -335,20 +352,22 @@ impl PillOverlay {
                     bar.set_color_rgba8(120, 200, 255, 255);
                     px.fill_rect(rect, &bar, tiny_skia::Transform::identity(), None);
                 }
-                // 秒数：用短竖线计数太怪——省略（状态由 preedit 呈现）
+                draw_x(&mut px, PILL_W as f32 - X_ZONE as f32 / 2.0, cy);
             }
             PillPhase::Optimizing => {
                 // 旋转点环（无字体 spinner）
+                let scx = PILL_H as f32;
                 for i in 0..6 {
                     let ang = now * std::f32::consts::TAU + i as f32 * std::f32::consts::FRAC_PI_3;
                     fill_circle(
                         &mut px,
-                        x + 10.0 + 8.0 * ang.cos(),
-                        cy + 8.0 * ang.sin(),
-                        2.0 + 1.5 * (i as f32 / 6.0),
+                        scx + 6.5 * ang.cos(),
+                        cy + 6.5 * ang.sin(),
+                        1.6 + 1.0 * (i as f32 / 6.0),
                         (120, 200, 255, 255),
                     );
                 }
+                draw_x(&mut px, PILL_W as f32 - X_ZONE as f32 / 2.0, cy);
             }
         }
 

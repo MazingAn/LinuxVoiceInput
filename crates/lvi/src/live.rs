@@ -155,6 +155,7 @@ pub fn run(
     inject: bool,
     gui: bool,
     hotwords_cli: Option<String>,
+    hotkey_combo: &str,
 ) -> Result<(), String> {
     if engine == "sensevoice" {
         println!("(note: drafts always use the fastest engine; --engine selects the final engine)");
@@ -169,10 +170,11 @@ pub fn run(
 
     let st = Arc::clone(&state);
     let eng = engine.to_string();
+    let hk = hotkey_combo.to_string();
     let coord = std::thread::Builder::new()
         .name("lvi-coord".into())
         .spawn(move || {
-            if let Err(e) = coordinate(&eng, inject, hotwords_cli, st, cmd_rx) {
+            if let Err(e) = coordinate(&eng, inject, hotwords_cli, &hk, st, cmd_rx) {
                 let _ = err_tx.send(e);
             }
         })
@@ -263,6 +265,7 @@ fn coordinate(
     engine: &str,
     inject: bool,
     hotwords_cli: Option<String>,
+    hotkey_combo: &str,
     state: Arc<Mutex<UiState>>,
     cmd_rx: crossbeam_channel::Receiver<UiCmd>,
 ) -> Result<(), String> {
@@ -317,11 +320,11 @@ fn coordinate(
     use global_hotkey::{GlobalHotKeyManager, GlobalHotKeyEvent, HotKeyState};
     let manager = GlobalHotKeyManager::new()
         .map_err(|e| format!("hotkey manager failed (X11 required): {e}"))?;
-    let hk: global_hotkey::hotkey::HotKey = "ctrl+alt+space"
+    let hk: global_hotkey::hotkey::HotKey = hotkey_combo
         .parse()
-        .map_err(|e| format!("hotkey parse failed: {e}"))?;
+        .map_err(|e| format!("invalid hotkey '{hotkey_combo}': {e}"))?;
     manager.register(hk).map_err(|e| format!("hotkey register failed: {e}"))?;
-    println!("global hotkey registered: Ctrl+Alt+Space (press to start, again to commit)");
+    println!("global hotkey registered: {hotkey_combo} (press to start, again to commit)");
 
     let (hk_tx, hk_rx) = crossbeam_channel::bounded::<()>(16);
     std::thread::spawn(move || {

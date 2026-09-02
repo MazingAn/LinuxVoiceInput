@@ -8,6 +8,7 @@
 //! 设计原则：薄壳——壳内不出现业务逻辑。
 
 use lvi_core::asr::{AsrProvider, AsrRouter, TranscribeRequest};
+use serde::Deserialize;
 use lvi_core::session::{Command, InputEvent, Mode, SessionMachine, SessionState};
 use lvi_engine_sherpa::{read_wav_16k, Qwen3Provider, SenseVoiceProvider, SpeechSegmenter};
 use std::path::PathBuf;
@@ -16,6 +17,35 @@ use std::time::Instant;
 mod live;
 mod serve;
 
+/// 全局热键默认组合（可用 config.toml 的 hotkey 覆盖，CLI --hotkey 优先级最高）。
+const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
+
+#[derive(Deserialize)]
+struct AppConfig {
+    hotkey: Option<String>,
+}
+
+/// 热键解析顺序：CLI 参数 > config.toml > 默认值。
+fn resolve_hotkey(cli: Option<String>) -> String {
+    if cli.is_some() {
+        return cli.unwrap();
+    }
+    let path = std::env::var("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".config/linux-voice-input/config.toml"))
+        .unwrap_or_default();
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        match toml::from_str::<AppConfig>(&text) {
+            Ok(c) => {
+                if let Some(hk) = c.hotkey {
+                    return hk;
+                }
+            }
+            Err(e) => eprintln!("warning: bad config.toml ({}), ignored: {e}", path.display()),
+        }
+    }
+    DEFAULT_HOTKEY.to_string()
+}
+
 fn main() {
     let mut it = std::env::args().skip(1);
     match it.next().as_deref() {
@@ -23,16 +53,19 @@ fn main() {
             let mut engine = "qwen3".to_string();
             let mut gui = true;
             let mut hotwords: Option<String> = None;
+            let mut hotkey: Option<String> = None;
             while let Some(x) = it.next() {
                 match x.as_str() {
                     "--engine" => engine = it.next().unwrap_or_else(|| engine.clone()),
                     "--no-gui" => gui = false,
                     "--hotwords" => hotwords = it.next(),
-                    other => { eprintln!("daemon: unknown argument {other}"); std::process::exit(2); }
+                    "--hotkey" => hotkey = it.next(),
+                    other => { eprintln!("serve: unknown argument {other}"); std::process::exit(2); }
                 }
             }
-            if let Err(e) = serve::run(&engine, gui, hotwords) {
-                eprintln!("daemon: {e}");
+            let hotkey = resolve_hotkey(hotkey);
+            if let Err(e) = serve::run(&engine, gui, hotwords, &hotkey) {
+                eprintln!("serve: {e}");
                 std::process::exit(1);
             }
         }
@@ -41,6 +74,7 @@ fn main() {
             let mut inject = true;
             let mut gui = true;
             let mut hotwords: Option<String> = None;
+            let mut hotkey: Option<String> = None;
             let mut rest: Vec<String> = Vec::new();
             let mut a = it;
             while let Some(x) = a.next() {
@@ -49,6 +83,7 @@ fn main() {
                     "--no-inject" => inject = false,
                     "--no-gui" => gui = false,
                     "--hotwords" => hotwords = a.next(),
+                    "--hotkey" => hotkey = a.next(),
                     other => rest.push(other.to_string()),
                 }
             }
@@ -56,7 +91,8 @@ fn main() {
                 eprintln!("live: unknown arguments {rest:?}");
                 std::process::exit(2);
             }
-            if let Err(e) = live::run(&engine, inject, gui, hotwords) {
+            let hotkey = resolve_hotkey(hotkey);
+            if let Err(e) = live::run(&engine, inject, gui, hotwords, &hotkey) {
                 eprintln!("live: {e}");
                 std::process::exit(1);
             }
@@ -70,7 +106,7 @@ fn main() {
         Some("dictate") => dictate(it.collect()),
         other => {
             println!(
-                "lvi {} — usage:\n  lvi serve [--engine qwen3|sensevoice] [--no-gui] [--hotwords w1,w2]  # resident service (with the IBus engine)\n  lvi live [--engine qwen3|sensevoice] [--no-inject] [--no-gui] [--hotwords w1,w2]\n  lvi mic-test\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
+                "lvi {} — usage:\n  lvi serve [--engine qwen3|sensevoice] [--hotkey combo] [--no-gui] [--hotwords w1,w2]  # resident service (with the IBus engine)\n  lvi live [--engine qwen3|sensevoice] [--hotkey combo] [--no-inject] [--no-gui] [--hotwords w1,w2]\n  lvi mic-test\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
                 env!("CARGO_PKG_VERSION")
             );
             if other.is_some() {

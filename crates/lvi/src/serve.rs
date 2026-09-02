@@ -31,7 +31,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub fn run(engine: &str, gui: bool, hotwords_cli: Option<String>) -> Result<(), String> {
+pub fn run(
+    engine: &str,
+    gui: bool,
+    hotwords_cli: Option<String>,
+    hotkey_combo: &str,
+) -> Result<(), String> {
     let state = Arc::new(Mutex::new(UiState {
         phase: Phase::Idle,
         hint: "Ctrl+Alt+Space to start".into(),
@@ -39,6 +44,7 @@ pub fn run(engine: &str, gui: bool, hotwords_cli: Option<String>) -> Result<(), 
     }));
     let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
     let engine_owned = engine.to_string();
+    let hk = hotkey_combo.to_string();
     let st = Arc::clone(&state);
     let pill = if gui {
         lvi_platform_x11::pill::PillOverlay::new().ok()
@@ -49,7 +55,7 @@ pub fn run(engine: &str, gui: bool, hotwords_cli: Option<String>) -> Result<(), 
     let coord = std::thread::Builder::new()
         .name("lvi-coord".into())
         .spawn(move || {
-            if let Err(e) = coordinate(&engine_owned, hotwords_cli, pill, st) {
+            if let Err(e) = coordinate(&engine_owned, hotwords_cli, &hk, pill, st) {
                 let _ = err_tx.send(e);
             }
         })
@@ -160,6 +166,7 @@ enum Session {
 fn coordinate(
     engine: &str,
     hotwords_cli: Option<String>,
+    hotkey_combo: &str,
     pill: Option<PillOverlay>,
     state: Arc<Mutex<UiState>>,
 ) -> Result<(), String> {
@@ -205,11 +212,11 @@ fn coordinate(
     use global_hotkey::{GlobalHotKeyManager, GlobalHotKeyEvent, HotKeyState};
     let manager = GlobalHotKeyManager::new()
         .map_err(|e| format!("hotkey manager failed (X11 required): {e}"))?;
-    let hk: global_hotkey::hotkey::HotKey = "ctrl+alt+space"
+    let hk: global_hotkey::hotkey::HotKey = hotkey_combo
         .parse()
-        .map_err(|e| format!("hotkey parse failed: {e}"))?;
+        .map_err(|e| format!("invalid hotkey '{hotkey_combo}': {e}"))?;
     manager.register(hk).map_err(|e| format!("hotkey register failed: {e}"))?;
-    println!("global hotkey registered: Ctrl+Alt+Space (start; press again to commit)");
+    println!("global hotkey registered: {hotkey_combo} (start; press again to commit)");
     let (hk_tx, hk_rx) = crossbeam_channel::bounded::<()>(16);
     std::thread::spawn(move || {
         for ev in GlobalHotKeyEvent::receiver() {

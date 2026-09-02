@@ -65,13 +65,35 @@ ibus restart
 
 | 操作 | 效果 |
 |---|---|
-| 切到 lvi 输入源（或 `Ctrl+Alt+Space`） | 开始录音，说话即见流式草稿 |
+| 切到 lvi 输入源（或全局热键） | 开始录音，说话即见流式草稿 |
 | 回车 | 停止采集，整段润色后替换上屏 |
 | Esc | 取消并清掉草稿 |
 | 切走输入源 | 等效回车（提交） |
 | 点击药丸 / 药丸 ✕ | 开始/提交 / 取消 |
 
 `lvi mic-test`：3 秒采集诊断（分块数、样本数、峰值），排查麦克风问题。
+
+### 自定义热键
+
+默认 `Ctrl+Alt+Space`。两种方式（CLI 优先于配置文件）：
+
+```bash
+# 临时：本次运行生效
+lvi serve --hotkey "super+space"
+```
+
+或写入 `~/.config/linux-voice-input/config.toml` 后重启服务：
+
+```toml
+hotkey = "super+space"
+```
+
+```bash
+systemctl --user restart lvi
+```
+
+写法：修饰键在前（`ctrl` / `shift` / `alt` / `super`），末位为主键
+（字母、数字、`space`、`f2`、`,` 等，大小写不限）。
 
 ### 控制接口（UDS/JSON）
 

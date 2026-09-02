@@ -497,6 +497,8 @@ dependencies = [
  "lvi-core",
  "lvi-engine-sherpa",
  "lvi-platform-x11",
+ "serde",
+ "toml",
 ]
 
 [[package]]
