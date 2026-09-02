@@ -12,6 +12,8 @@ SYSTEMD_DIR="$HOME/.config/systemd/user"
 cd "$REPO"
 echo "==> cargo build --release --features mic"
 cargo build --release --features mic
+# 服务在跑则先停：运行中的二进制文件无法被覆盖（Text file busy）
+systemctl --user stop lvi.service 2>/dev/null || true
 mkdir -p "$BIN_DIR"
 cp target/release/lvi "$BIN_DIR/lvi"
 
@@ -46,11 +48,14 @@ RestartSec=2
 WantedBy=graphical-session.target
 UNIT
 systemctl --user daemon-reload
-systemctl --user enable --now lvi.service
+systemctl --user enable lvi.service >/dev/null 2>&1 || true
+systemctl --user start lvi.service
 
 echo
+VERSION="$(git -C "$REPO" log -1 --format=%h 2>/dev/null || echo unknown)"
+echo
 echo "installed:"
-echo "  binary:   $BIN_DIR/lvi     (subcommand: serve)"
+echo "  binary:   $BIN_DIR/lvi     (subcommand: serve, git $VERSION)"
 echo "  ibus:     $IBUS_DIR/lvi/    (engine component registered)"
 echo "  service:  lvi.service       (enabled: autostarts at login, restarts on crash)"
 echo "next steps:"

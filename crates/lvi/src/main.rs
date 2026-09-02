@@ -49,6 +49,9 @@ fn resolve_hotkey(cli: Option<String>) -> String {
 fn main() {
     let mut it = std::env::args().skip(1);
     match it.next().as_deref() {
+        None | Some("-h") | Some("--help") | Some("help") => {
+            print_usage(None);
+        }
         Some("serve") => {
             let mut engine = "qwen3".to_string();
             let mut gui = true;
@@ -105,16 +108,19 @@ fn main() {
         }
         Some("dictate") => dictate(it.collect()),
         other => {
-            println!(
-                "lvi {} — usage:\n  lvi serve [--engine qwen3|sensevoice] [--hotkey combo] [--no-gui] [--hotwords w1,w2]  # resident service (with the IBus engine)\n  lvi live [--engine qwen3|sensevoice] [--hotkey combo] [--no-inject] [--no-gui] [--hotwords w1,w2]\n  lvi mic-test\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>",
-                env!("CARGO_PKG_VERSION")
-            );
+            print_usage(other);
             if other.is_some() {
                 eprintln!("unknown subcommand: {other:?}");
                 std::process::exit(2);
             }
         }
     }
+}
+
+fn print_usage(other: Option<&str>) {
+    let usage = "lvi {ver} — usage:\n  lvi serve [--engine qwen3|sensevoice] [--hotkey combo] [--no-gui] [--hotwords w1,w2]  # resident service (with the IBus engine)\n  lvi live [--engine qwen3|sensevoice] [--hotkey combo] [--no-inject] [--no-gui] [--hotwords w1,w2]\n  lvi mic-test\n  lvi dictate [--engine qwen3|sensevoice] [--no-vad] <wav>";
+    println!("{}", usage.replace("{ver}", env!("CARGO_PKG_VERSION")));
+    let _ = other;
 }
 
 fn dictate(args: Vec<String>) {
