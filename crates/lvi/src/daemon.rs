@@ -1,12 +1,12 @@
 //! `lvi daemon`：常驻语音输入服务。
 //!
-//! 交互模型（用户定稿，输入法标准形态）：
+//! 交互模型（输入法标准形态）：
 //! 1. **热键门控**：Ctrl+Alt+Space 进入录音模式；不按就绝不录音
-//! 2. **滚动流式 preedit**：录音中每 250ms 将整段会话音频重识别、
-//!    **整段替换** preedit（IBus 原生光标处内联，跟随光标；用户明确接受
-//!    "删了重替换"，要求第一声之后尽快出字）；不做固定秒数机械切块
-//! 3. **回车触发润色**：用户按回车（IBus 引擎拦截）→ 终稿引擎全音频重识别
-//!    （热词+后处理+防幻觉）→ commit 替换 preedit；不自动润色
+//! 2. **流式 preedit**：只对未定稿尾部（≤25s）滚动重识别，超出的最老分段
+//!    顺次定稿（文本只增）；静音不触发识别——防长音频识别退化、延迟膨胀
+//!    与噪声幻觉
+//! 3. **回车触发润色**：用户按回车（IBus 引擎拦截）→ 终稿引擎全音频
+//!    ≤18s 分块重识别（热词+后处理+防幻觉）→ commit 替换 preedit
 //! 4. **Esc 取消**：清除 preedit，丢弃音频
 //! 5. 草稿与终稿均为质量引擎（Qwen3）；SenseVoice 仅作模型缺失时兜底
 //! 6. 药丸状态组件：override-redirect 顶层组件，永不夺焦点
@@ -229,12 +229,36 @@ fn coordinate(
     let mut pending_draft = String::new();
     let mut audio_dirty = false;
     let mut draft_inflight = false;
+    // 流式草稿：分段定稿 + 尾部滚动。
+    // 整段无限重识别在长会话会退化（识别越吐越短 → 被单调门卡死 → 积压的
+    // 旧话很晚才一次性涌出），因此：尾部长度封顶 DRAFT_SEGMENT，超出的最老
+    // 一段顺次「定稿」（识别一次、文本只增）；单调门只作用于尾部。
+    const DRAFT_SEGMENT: usize = 25 * 16_000;
+    // 语音电平门限：低于它的纯静音不触发识别（噪声常被幻觉成「没有」一类
+    // 占位词，还会经单调门锁进 preedit 基准）。实测房间噪声 ~0.006、轻声 >0.02。
+    const SPEECH_LEVEL_FLOOR: f32 = 0.02;
+    let mut settled_draft = String::new(); // 已定稿分段文本（只增）
+    let mut draft_from = 0usize; // session_audio 中未定稿尾部的起点
+    let mut tail_text = String::new(); // 当前尾部最近一次识别文本
+    let mut seg_next_id: u64 = 0; // 定稿请求 id（≥1；0 保留给尾部滚动）
+    let mut seg_inflight: Option<(u64, usize)> = None;
+    let mut speech_seen = false; // 本会话是否出现过语音级电平
     // 终稿代际：每次 finalize 递增，取消（Optimizing 中）也递增作废在途结果，
     // 迟到的旧代结果一律丢弃——防串台进新会话的拼接文本
     let mut final_gen: u64 = 0;
     let mut final_queue: std::collections::VecDeque<Vec<f32>> = std::collections::VecDeque::new();
     let mut final_texts: Vec<String> = Vec::new();
     let mut tick_count: u64 = 0;
+
+    // 会话复位：开新会话前清空全部流式草稿状态
+    let reset_draft_state = |settled: &mut String, from: &mut usize, tail: &mut String,
+                             seg: &mut Option<(u64, usize)>, seen: &mut bool| {
+        settled.clear();
+        *from = 0;
+        tail.clear();
+        *seg = None;
+        *seen = false;
+    };
 
     loop {
         crossbeam_channel::select! {
@@ -245,6 +269,8 @@ fn coordinate(
                     }
                     session_audio.clear();
                     pending_draft.clear();
+                    reset_draft_state(&mut settled_draft, &mut draft_from, &mut tail_text,
+                        &mut seg_inflight, &mut speech_seen);
                     mic.start(audio_tx.clone()).map_err(|e| format!("{e}"))?;
                     session = Session::Recording;
                     audio_dirty = true;
@@ -276,6 +302,8 @@ fn coordinate(
                         }
                         session_audio.clear();
                         pending_draft.clear();
+                        reset_draft_state(&mut settled_draft, &mut draft_from, &mut tail_text,
+                            &mut seg_inflight, &mut speech_seen);
                         mic.start(audio_tx.clone()).map_err(|e| format!("{e}"))?;
                         session = Session::Recording;
                         audio_dirty = true;
@@ -361,6 +389,9 @@ fn coordinate(
                     if let Ok(chunk) = msg {
                         let level = chunk.iter().fold(0f32, |m, &x| m.max(x.abs()));
                         state.lock().unwrap().level = level;
+                        if level >= SPEECH_LEVEL_FLOOR {
+                            speech_seen = true;
+                        }
                         session_audio.extend_from_slice(&chunk);
                         audio_dirty = true;
                     }
@@ -387,15 +418,30 @@ fn coordinate(
                         u.started_at = None;
                     }
                 }
-                // 滚动重识别：录音中 + 有新音频 + 上一次草稿解码已完成
-                if session == Session::Recording
-                    && audio_dirty
-                    && !draft_inflight
-                    && !session_audio.is_empty()
-                {
-                    draft_inflight = true;
-                    audio_dirty = false;
-                    draft.submit(0, session_audio.clone(), &hint_plain);
+                // 流式草稿：只处理未定稿尾部（≤25s）；有语音才出手。
+                // 超长尾先定稿最老一段（识别一次、文本只增），其余继续滚动。
+                let tail_start = draft_from.min(session_audio.len());
+                let tail_len = session_audio.len() - tail_start;
+                if session == Session::Recording && tail_len > 0 {
+                    if tail_len > DRAFT_SEGMENT && seg_inflight.is_none() {
+                        seg_next_id += 1;
+                        let seg = session_audio[tail_start..tail_start + DRAFT_SEGMENT].to_vec();
+                        draft.submit(seg_next_id, seg, &hint_plain);
+                        seg_inflight = Some((seg_next_id, DRAFT_SEGMENT));
+                        println!(
+                            "  草稿定稿一段 {}s（已定 {}s）",
+                            DRAFT_SEGMENT / 16_000,
+                            tail_start / 16_000
+                        );
+                    }
+                    if audio_dirty
+                        && !draft_inflight
+                        && (speech_seen || !tail_text.is_empty())
+                    {
+                        draft_inflight = true;
+                        audio_dirty = false;
+                        draft.submit(0, session_audio[tail_start..].to_vec(), &hint_plain);
+                    }
                 }
                 // 药丸点击：主体=开始/提交，✕=取消（经命令通道走统一处理）
                 if let Some(p) = pill.as_ref() {
@@ -422,27 +468,43 @@ fn coordinate(
             }
             recv(draft.res_rx) -> msg => {
                 // 引擎线程退出（panic 后发送端销毁）：干净退出而非 100% CPU 忙转
-                let Ok((_id, text, elapsed)) = msg else {
+                let Ok((id, text, elapsed)) = msg else {
                     return Err("草稿引擎线程已退出".into());
                 };
-                draft_inflight = false;
-                if session != Session::Recording {
-                    continue; // 会话已结束，丢弃迟到草稿
-                }
-                // 多语言幻觉过滤（假名/谚文 = 噪声误识别）
                 let text = post::strip_foreign_scripts(&text);
-                if text.trim().is_empty() {
-                    continue;
+                if id > 0 {
+                    // 定稿分段结果：文本只增；尾部窗口前移，旧尾文本作废
+                    if seg_inflight.map(|(sid, _)| sid) == Some(id) {
+                        if !text.is_empty() {
+                            settled_draft.push_str(&text);
+                        }
+                        if let Some((_, len)) = seg_inflight.take() {
+                            draft_from = (draft_from + len).min(session_audio.len());
+                        }
+                        tail_text.clear();
+                    }
+                } else {
+                    // 尾部滚动结果：空识别（纯静音）不覆盖已有内容
+                    draft_inflight = false;
+                    if session != Session::Recording {
+                        continue; // 会话已结束，丢弃迟到滚动结果
+                    }
+                    if !text.is_empty() && text.chars().count() >= tail_text.chars().count() {
+                        println!("  preedit⟳ 「{text}」（{elapsed:?}）");
+                        tail_text = text;
+                    }
                 }
-                // preedit 单调增长：识别文本只会变长不会缩短（防止闪烁）
-                if text.chars().count() >= pending_draft.chars().count() {
-                    println!("  preedit⟳ 「{text}」（{elapsed:?}）");
-                    emit(&streams, "partial", &text);
-                    // 维护防幻觉护栏的基准：最后一份已上屏草稿
-                    pending_draft = text.clone();
+                // 组装完整 preedit（已定稿 + 尾部），单调门防闪烁
+                let full = format!("{settled_draft}{tail_text}");
+                if !full.is_empty()
+                    && full.chars().count() >= pending_draft.chars().count()
+                    && full != pending_draft
+                {
+                    emit(&streams, "partial", &full);
+                    pending_draft = full.clone();
                     {
                         let mut u = state.lock().unwrap();
-                        u.draft = text.clone();
+                        u.draft = full;
                         u.hint = "录音中… 回车上屏 · Esc 取消".into();
                     }
                 }

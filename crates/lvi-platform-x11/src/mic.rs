@@ -27,6 +27,10 @@ pub struct MicInput {
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
     alive: Arc<AtomicBool>,
+    /// 指定采集源（环境变量 LVI_PULSE_SOURCE）；None = 跟随系统默认。
+    /// 系统默认可能被桌面/其它程序切到 `.monitor`（系统输出回环），
+    /// 锁定后 daemon 永远录指定的那支麦。
+    source: Option<String>,
 }
 
 impl MicInput {
@@ -35,6 +39,7 @@ impl MicInput {
             stop: Arc::new(AtomicBool::new(false)),
             handle: None,
             alive: Arc::new(AtomicBool::new(false)),
+            source: std::env::var("LVI_PULSE_SOURCE").ok().filter(|s| !s.is_empty()),
         })
     }
 }
@@ -47,6 +52,7 @@ impl AudioInput for MicInput {
         self.stop.store(false, Ordering::SeqCst);
         let stop = Arc::clone(&self.stop);
         let alive = Arc::clone(&self.alive);
+        let source = self.source.clone();
 
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), AudioError>>();
         let handle = std::thread::Builder::new()
@@ -66,17 +72,21 @@ impl AudioInput for MicInput {
                     minreq: 0,
                     fragsize: 2048,
                 };
+                let dev = source.as_deref();
                 let simple = match psimple::Simple::new(
                     None,
                     "LinuxVoiceInput",
                     Direction::Record,
-                    None,
+                    dev,
                     "语音输入",
                     &spec,
                     None,
                     Some(&attr),
                 ) {
-                    Ok(s) => s,
+                    Ok(s) => {
+                        println!("[mic] 采集源: {}", dev.unwrap_or("系统默认"));
+                        s
+                    }
                     Err(e) => {
                         let _ = ready_tx.send(Err(AudioError::DeviceUnavailable(format!(
                             "libpulse 打开失败: {e}"
