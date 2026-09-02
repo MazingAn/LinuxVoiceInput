@@ -1,18 +1,16 @@
-//! # lvi-platform-x11 —— Linux 桌面适配器（ADR-011）
+//! # lvi-platform-x11 —— Linux 桌面适配层
 //!
-//! 只做机制，不含策略。当前实现：
-//! - [`injector::TextInjectorX11`]：文本注入（enigo x11rb 纯 Rust XTest 路径，
-//!   无 GTK / libxdo）。草稿增量模拟按键；替换退格清稿 + 最终文本；
-//!   diff 为零跳过（ADR-012 主模式 A + 增强 C）。
-//! - `mic`（feature 门控）：[`mic::MicInput`] —— cpal 库路线采集（ADR-003/011）：
-//!   RT 回调只写无锁 SPSC 环形缓冲，消费线程做混音/重采样并交付 16kHz mono 分块。
-//!   编译要求 libasound2-dev + pkg-config。
-//! - cursor：全局光标位置查询（悬浮窗跟随光标）
-//! - ContextSource / HotkeySource / TrayFront 随一期增量落位。
+//! 定位：发行版/桌面环境差异的隔离边界（当前为 X11 会话）。
+//!
+//! 功能：[`injector::TextInjectorX11`] 文本注入、[`mic::MicInput`] 麦克风
+//! 采集（feature `mic`）、[`pill::PillOverlay`] 状态药丸。
+//!
+//! 设计原则：只做机制不含策略——上层服务面向 lvi-core 端口编程，
+//! 换显示服务 = 换本层实现，核心零改动。Wayland 预留为平级实现：
+//! 注入走输入法协议/virtual-keyboard，全局热键走 compositor 协议。
 
-pub mod cursor;
-pub mod wm;
 pub mod injector;
+pub mod pill;
 
 #[cfg(feature = "mic")]
 pub mod mic;

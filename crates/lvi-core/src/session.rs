@@ -1,13 +1,11 @@
-//! 听写会话状态机（ADR-004 / ADR-005 / ADR-012）。
+//! 定位：听写会话状态机——用户交互语义的唯一权威定义。
 //!
-//! 纯逻辑：`SessionMachine::step` 消费 [`InputEvent`] 产出 [`Command`]，
-//! 不持有 I/O、不含时钟——协调线程把它接在事件总线之后（ADR-004 唯一状态拥有者）。
+//! 功能：消费 [`InputEvent`] 产出 [`Command`]；主路径
+//! `Idle → Recording → Optimizing → Idle(+替换)`，支持 PTT 与 Toggle 两种
+//! 激活语义、Esc 取消清稿、Optimizing 期间深度 1 的接续队列。
 //!
-//! 流式主路径（ADR-012）：
-//! `Idle →(热键按下) Recording(StreamingDraft) →(回车/热键再按/PTT松开) Optimizing
-//!   →(优化结果) Idle+替换`；ESC 取消并清稿；VAD 静音不结束会话。
-//! PTT / Toggle 双迁移表差异仅两行：PTT 的 `HotkeyUp` 提交；Toggle 的第二次
-//! `HotkeyDown` 提交。接续队列深度 1（ADR-005 增补）。
+//! 设计原则：纯函数迁移——不持有 I/O、不含时钟；错误状态下的事件一律
+//! 忽略（乱序防护）；协调线程是唯一状态拥有者，状态机可独立单测。
 
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +22,7 @@ pub enum SessionState {
     Idle,
     /// 流式草稿进行中，`draft` 为已上屏草稿累计。
     Recording { draft: String },
-    /// 已提交，整体优化中（ADR-012）。
+    /// 已提交，整体优化中。
     Optimizing { draft: String },
 }
 
@@ -32,7 +30,7 @@ pub enum SessionState {
 pub enum InputEvent {
     HotkeyDown,
     HotkeyUp,
-    /// 回车提交（听写期间动态抓键，ADR-012）；与热键再按等效。
+    /// 回车提交（听写期间由输入法拦截回车产生）；与热键再按等效。
     Commit,
     Cancel,
     /// 伪/真流式：一个语音段的识别草稿到达。
@@ -47,7 +45,7 @@ pub enum Command {
     StopCapture,
     /// 草稿增量上屏（流式注入）。
     AppendDraft { text: String },
-    /// 用最终文本替换当前草稿（注入器负责退格清除，ADR-012 主模式 A）。
+    /// 用最终文本替换当前草稿（注入器负责退格清除旧稿）。
     ReplaceDraft { draft: String, final_text: String },
     /// 取消：清除已上屏草稿（ESC）。
     ClearDraft { draft: String },
@@ -59,7 +57,7 @@ pub enum Command {
 pub struct SessionMachine {
     mode: Mode,
     state: SessionState,
-    /// 接续队列（深度 1，ADR-005）：Optimizing 期间的热键按下记为待启动。
+    /// 接续队列（深度 1）：Optimizing 期间的热键按下记为待启动。
     pending_start: bool,
 }
 
@@ -93,7 +91,7 @@ impl SessionMachine {
                 vec![Command::AppendDraft { text }]
             }
 
-            // Recording → 提交：Toggle=再按/回车；PTT=松开/回车（ADR-005 增补表）
+            // Recording → 提交：Toggle=再按/回车；PTT=松开/回车
             (rec @ SessionState::Recording { .. }, Mode::Toggle, InputEvent::HotkeyDown)
             | (rec @ SessionState::Recording { .. }, _, InputEvent::Commit) => {
                 let SessionState::Recording { draft } = rec else { unreachable!() };
@@ -106,7 +104,7 @@ impl SessionMachine {
                 vec![Command::StopCapture, Command::RunOptimization]
             }
             (SessionState::Recording { draft }, _, InputEvent::HotkeyUp) => {
-                let _ = draft; // Toggle 模式松开忽略（ADR-005）
+                let _ = draft; // Toggle 模式松开忽略
                 vec![]
             }
 
@@ -138,6 +136,7 @@ impl SessionMachine {
             (SessionState::Optimizing { .. }, _, InputEvent::HotkeyUp | InputEvent::Commit) => vec![],
             // Optimizing 期间取消：放弃结果（草稿保留——替换未发生，无从清除）
             (SessionState::Optimizing { .. }, _, InputEvent::Cancel) => {
+                self.pending_start = false; // 取消即作废接续意图，防幽灵开麦
                 self.state = SessionState::Idle;
                 vec![]
             }
@@ -157,35 +156,35 @@ mod tests {
     }
 
     #[test]
-    fn toggle_完整流() {
+    fn toggle_full_flow() {
         let mut m = SessionMachine::new(Mode::Toggle);
         assert_eq!(m.step(InputEvent::HotkeyDown), vec![Command::StartCapture]);
-        let c = m.step(InputEvent::PartialText { text: "你好".into() });
-        assert_eq!(c, vec![Command::AppendDraft { text: "你好".into() }]);
-        let c = m.step(InputEvent::PartialText { text: "世界".into() });
-        assert_eq!(c, vec![Command::AppendDraft { text: "世界".into() }]);
+        let c = m.step(InputEvent::PartialText { text: "hello".into() });
+        assert_eq!(c, vec![Command::AppendDraft { text: "hello".into() }]);
+        let c = m.step(InputEvent::PartialText { text: "world".into() });
+        assert_eq!(c, vec![Command::AppendDraft { text: "world".into() }]);
         // 再按 = 提交
         let c = m.step(InputEvent::HotkeyDown);
         assert_eq!(c, vec![Command::StopCapture, Command::RunOptimization]);
         assert_eq!(
             m.state(),
             &SessionState::Optimizing {
-                draft: "你好世界".into()
+                draft: "helloworld".into()
             }
         );
-        let c = m.step(InputEvent::FinalText { text: "你好，世界。".into() });
+        let c = m.step(InputEvent::FinalText { text: "hello, world.".into() });
         assert_eq!(
             c,
             vec![Command::ReplaceDraft {
-                draft: "你好世界".into(),
-                final_text: "你好，世界。".into()
+                draft: "helloworld".into(),
+                final_text: "hello, world.".into()
             }]
         );
         assert_eq!(m.state(), &SessionState::Idle);
     }
 
     #[test]
-    fn ptt_松开即提交_toggle松开忽略() {
+    fn ptt_release_commits_toggle_ignores_release() {
         let mut p = SessionMachine::new(Mode::PushToTalk);
         let _ = p.step(InputEvent::HotkeyDown);
         let c = p.step(InputEvent::HotkeyUp);
@@ -198,17 +197,17 @@ mod tests {
     }
 
     #[test]
-    fn esc取消_清稿回idle() {
+    fn esc_cancels_and_clears() {
         let mut m = SessionMachine::new(Mode::Toggle);
         let _ = m.step(InputEvent::HotkeyDown);
-        let _ = m.step(InputEvent::PartialText { text: "草稿".into() });
+        let _ = m.step(InputEvent::PartialText { text: "draft".into() });
         let c = m.step(InputEvent::Cancel);
         assert_eq!(
             c,
             vec![
                 Command::StopCapture,
                 Command::ClearDraft {
-                    draft: "草稿".into()
+                    draft: "draft".into()
                 }
             ]
         );
@@ -216,19 +215,19 @@ mod tests {
     }
 
     #[test]
-    fn 接续队列_深度1() {
+    fn continuation_queue_depth_1() {
         let mut m = SessionMachine::new(Mode::Toggle);
         let _ = m.step(InputEvent::HotkeyDown);
         let _ = m.step(InputEvent::HotkeyDown); // 提交 → Optimizing
         let _ = m.step(InputEvent::HotkeyDown); // 入队
         let _ = m.step(InputEvent::HotkeyDown); // 深度上限，合并
-        let c = m.step(InputEvent::FinalText { text: "最终".into() });
+        let c = m.step(InputEvent::FinalText { text: "final".into() });
         assert_eq!(
             c,
             vec![
                 Command::ReplaceDraft {
                     draft: String::new(),
-                    final_text: "最终".into()
+                    final_text: "final".into()
                 },
                 Command::StartCapture,
             ]
@@ -237,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn 乱序事件被忽略() {
+    fn out_of_order_events_ignored() {
         let mut m = SessionMachine::new(Mode::Toggle);
         assert_eq!(
             m.step(InputEvent::FinalText { text: "x".into() }),

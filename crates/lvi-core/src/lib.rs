@@ -1,19 +1,14 @@
-//! # lvi-core —— 领域核心（ADR-001）
+//! # lvi-core —— 领域核心
 //!
-//! 库优先拓扑：全部领域逻辑位于本 crate，GUI/CLI/平台层只是薄壳。
-//! 铁律：本 crate 禁止依赖 GUI 与平台 crate（CI 以 `cargo tree` 校验依赖方向）。
+//! 定位：全部业务逻辑的唯一归宿；GUI/CLI/平台层只是薄壳，禁止反向依赖本 crate。
 //!
-//! 模块与 ADR 的对应关系：
-//! - [`context`]：信号端口与分区策略（ADR-010 / ADR-011）
-//! - [`hotzone`]：热区三层与上下文注入（ADR-008 / ADR-010）
-//! - [`asr`]：AsrProvider 端口、路由与降级链（ADR-001 / ADR-002 / ADR-009 / ADR-012）
-//! - [`session`]：状态机与事件语义（ADR-004 / ADR-005 / ADR-012）
-//! - [`asset`]：模型资产管理（ADR-007）
+//! 功能：[`session`] 会话状态机、[`asr`] 识别引擎端口、[`audio`] 采集端口
+//! 与重采样、[`post`] 文本后处理。
+//!
+//! 设计原则：无 I/O、无平台依赖；只面向端口编程，发行版/桌面/引擎差异
+//! 全部挡在外层适配 crate——换声音服务、显示服务、识别引擎都不触碰核心。
 
 pub mod asr;
-pub mod post;
 pub mod audio;
-pub mod asset;
-pub mod context;
-pub mod hotzone;
+pub mod post;
 pub mod session;

@@ -1,116 +1,127 @@
 # 架构
 
-> 语音输入法 lvi 的现行架构。本文档只描述**当前设计**，不记录变更历史。
-> 配套：[roadmap.md](roadmap.md)（兼容分支与实施顺序）、
-> [research/competitor-interaction.md](research/competitor-interaction.md)（交互模式参考）。
+> 语音输入法 lvi 的**现行**架构。本文档只描述当前设计与已验证的行为，
+> 不含未实现的内容；计划中的分支见 [roadmap.md](roadmap.md)。
 
 ## 1. 定位与形态
 
-lvi 是一个**语音输入法**：用户以语音替代键盘，文字通过操作系统的**输入法框架**
-进入任意应用的任意光标位置。形态由三部分组成：
+lvi 是一个**语音输入法**：用户以语音替代键盘，文字经输入法框架落在
+任意应用的任意光标处。识别全程本地，零外联。
 
 ```
-┌─────────────────┐   DBus（控制接口）   ┌──────────────────┐
-│   lvi-daemon    │◄──────────────────►│   IM 适配器       │◄─► 应用光标
-│ 能力中枢（Rust） │  会话/事件/配置      │ ibus / fcitx5 /  │
-│ 采集·识别·热区   │                    │ wayland（薄壳）   │
-└─────────────────┘                    └──────────────────┘
+┌──────────────┐  UDS/JSON 控制接口  ┌───────────────────┐
+│ lvi serve    │◄──────────────────►│ IBus 引擎（Python）│──► 应用光标
+│ 采集·识别·会话 │   命令上行/事件下行   │ preedit / commit   │
+└──────────────┘                     └───────────────────┘
+        ▲ sherpa-onnx（SenseVoice / Qwen3-ASR，进程内）
 ```
 
-- **lvi-daemon**：常驻能力中枢，与输入法框架无关。负责音频采集、识别、
-  上下文、后处理、会话管理，对外暴露唯一的控制接口。
-- **IM 适配器**：每个输入法框架一个薄壳，只做三件事——**激活、preedit 呈现、
-  commit 提交**。框架保证文本落在光标处、焦点由框架跟踪，不做任何
-  模拟按键 / 剪贴板 / 焦点操作。
+- **lvi serve**（`crates/lvi`）：常驻能力中枢。音频采集、双引擎识别、
+  会话状态、文本后处理都在这里；对输入法框架只暴露一个 UDS 控制接口。
+- **IBus 引擎**（`engines/ibus`）：无业务逻辑的翻译层，只做三件事——
+  激活→开会话、partial 事件→`update_preedit_text`、final 事件→`commit_text`。
+  换输入法框架（fcitx5 等）= 按同一协议另写薄壳，daemon 零改动。
 
-**设计铁律**：daemon 内不允许出现任何输入法框架相关代码；适配器内不允许
-出现识别与状态逻辑。两侧仅通过控制接口对话。
+## 2. 仓库与 crate 分层
 
-## 2. lvi-daemon
+| 位置 | 职责 |
+|---|---|
+| `crates/lvi-core` | 领域核心：会话状态机、AsrProvider/AudioInput 端口、后处理规则。无 I/O、无平台依赖，`cargo test` 直接覆盖 |
+| `crates/lvi` | 应用壳：`serve`（主形态，常驻服务）/ `live`（过渡形态）/ `mic-test` / `dictate` |
+| `crates/lvi-platform-x11` | 平台适配：libpulse 麦克风、X11 全局热键、药丸窗、文本注入 |
+| `crates/lvi-engine-sherpa` | 识别引擎实现：SenseVoice（快）/ Qwen3-ASR（准，支持热词）/ silero VAD |
+| `crates/lvi-spike` | 引擎与热词通道的验证 CLI |
+| `engines/ibus` | IBus 引擎薄壳（Python） |
+| `scripts/` | IBus 引擎安装、夜间回归（`night/`） |
 
-### 2.1 模块
+**接口隔离**：核心只面向 `lvi-core` 中的端口编程；发行版/桌面/引擎差异
+全部挡在适配 crate。换声音服务 = 换 `AudioInput` 实现，换显示服务 =
+换平台 crate，换输入法框架 = 换引擎薄壳，核心零改动。
 
-| 模块 | 职责 | 关键特性 |
+## 3. 控制接口（UDS/JSON）
+
+`$XDG_RUNTIME_DIR/lvi-input.sock`，权限 0600。按行文本：
+
+| 方向 | 内容 | 说明 |
 |---|---|---|
-| audio | 麦克风采集 | cpal；RT 回调只写无锁 SPSC 环形缓冲，不分配/不加锁 |
-| vad | 语音分段 | silero；强制切段上限（连续说话必出草稿） |
-| asr | 识别引擎集合 | 双引擎分工：草稿=最快引擎（SenseVoice），终稿=质量引擎（Qwen3+热词）；三级开放（进程内/UDS/HTTP） |
-| hotzone | 上下文热区 | L0 注入窗口 / L1 缓存 / L2 冷库；时间衰减×频次+主题相关度 |
-| post | 文本后处理 | 口头标点规则（句号/逗号/换行…）、防幻觉护栏、防回显剥离 |
-| session | 会话状态机 | 纯函数状态机：Idle→Recording→Optimizing→Idle |
-| asset | 模型资产 | 清单驱动、校验和、预热、多版本 |
+| → daemon | `start` / `stop` / `finalize` / `cancel` | 精确匹配整行 |
+| daemon → | `{"type":"state","text":"recording\|optimizing"}` | 状态迁移 |
+| daemon → | `{"type":"partial","text":"…"}` | 流式草稿（驱动 preedit） |
+| daemon → | `{"type":"final","text":"…"}` | 终稿（驱动 commit） |
+| daemon → | `{"type":"cancelled","text":""}` | 会话取消 |
 
-### 2.2 识别性能基线（实测）
-
-| 阶段 | 引擎 | 延迟 | 说明 |
-|---|---|---|---|
-| 草稿 | SenseVoice int8 (CPU) | RTF 0.018，段后 ~40ms | 说出即见 |
-| 终稿 | Qwen3-ASR 0.6B int8 (CPU) | RTF 0.15~0.20，5s 话音 ~0.8s | 含热词与后处理 |
-
-### 2.3 控制接口（DBus）
-
-服务名 `org.lvi.Input`，路径 `/org/lvi/Input`：
-
-| 成员 | 类型 | 语义 |
-|---|---|---|
-| StartSession | 方法 | 开始一轮听写（返回 session id） |
-| StopSession | 方法 | 结束录音，进入终稿优化 |
-| CancelSession | 方法 | 取消并清除 preedit |
-| Partial | 信号 | 流式草稿片段（驱动 preedit） |
-| Final | 信号 | 终稿文本（驱动 commit） |
-| StateChanged | 信号 | 空闲/录音/优化（驱动指示 UI，如有） |
-
-### 2.4 会话语义（输入法语义）
+## 4. 会话与识别流水线
 
 ```
-空闲 ──激活──► 录音 ──结束──► 优化 ──► commit（框架落点）
-  ▲                                  │
-  └────────────── 完成 ◄─────────────┘
-录音中：Partial 信号持续驱动 preedit（应用内光标处内联显示）
-任何阶段：Cancel → preedit 清除 → 空闲
+切换输入源/热键 ──► Recording ──回车──► Optimizing ──► commit 替换 preedit
+        ▲                  │                │
+        └──────────────────┴── Esc=取消 ───┘（丢弃音频与草稿）
 ```
 
-不使用回车提交、不模拟退格、不触碰剪贴板。
+- **采集**：libpulse 客户端 API（PipeWire/PulseAudio 通用）。开麦自动避开
+  `.monitor` 回环源并打印实际采集源；48kHz 立体声 → 单声道 → 16kHz，
+  每 1024 样本一块交付。
+- **流式草稿**：静音不触发识别（自适应噪声基线防幻觉）；只对未定稿尾部
+  （≤25s）滚动重识别，超出的最老分段顺次「定稿」（识别一次、文本只增）。
+  草稿经单调门防闪烁，经 preedit 实时跟随光标。
+- **终稿润色**：整段音频按 ≤18s 分块顺序识别后拼接，叠加热词注入、
+  中文口头标点（「句号」→「。」）、繁→简、防幻觉护栏（终稿异常缩短自动
+  回退草稿；纯标点草稿不算实义）。
+- **会话代际**：终稿请求带代际 id，取消即作废在途与排队结果，迟到分块
+  不会串进新会话。
 
-## 3. IM 适配器契约
+### 识别性能基线（实测）
 
-每个适配器实现同一张映射表：
-
-| 框架事件 | daemon 调用 | 框架 API（以 ibus 为例） |
+| 阶段 | 引擎 | 延迟 |
 |---|---|---|
-| 引擎被激活（输入源切换/热键） | StartSession | enable/disable 由框架管理 |
-| daemon Partial 信号 | — | `update_preedit_text`（内联流式） |
-| daemon Final 信号 | — | `commit_text`（光标处上屏） |
-| 用户取消（Esc 等） | CancelSession | `clear_preedit_text` |
-| 引擎失焦/切走 | StopSession 或 Cancel | 由框架的 focus 事件驱动 |
+| 草稿 | SenseVoice int8（CPU） | RTF 0.018，段后 ~40ms |
+| 终稿 | Qwen3-ASR 0.6B int8（CPU） | RTF 0.15~0.20 |
 
-适配器是**无业务逻辑的翻译层**：Python（ibus，GI 绑定）、C++（fcitx5 addon）、
-C（wayland zwp_input_method_v2）。
+## 5. IBus 适配器契约
 
-## 4. 兼容矩阵与分支策略
+| 用户动作 | daemon 侧 | IBus API |
+|---|---|---|
+| 切到 lvi 输入源 | `engine-on` + `start`（开麦录音） | 激活由框架管理 |
+| 切走 lvi 输入源 | `engine-off` | 停用由框架管理 |
+| daemon partial 事件 | — | `update_preedit_text`（内联流式） |
+| 回车（引擎拦截） | `finalize` | — |
+| Esc（引擎拦截） | `cancel` | 清除 preedit |
+| 切走输入源（录音中） | `stop`（等效提交） | 停用由框架管理 |
+| daemon final 事件 | — | `commit_text`（光标处上屏） |
 
-| 分支 | 框架 | 覆盖 | 状态 |
-|---|---|---|---|
-| B1 | IBus | GNOME 默认会话（本机现行） | **路线主线，先行** |
-| B2 | fcitx5 addon | KDE/中文用户常见配置 | B1 验证后 |
-| B3 | Wayland IM（zwp_input_method_v2） | Wayland 会话 | B1 验证后 |
-| fallback | overlay 注入（XTest+剪贴板） | 无 IM 框架环境调试 | 保留代码，非产品路径 |
+适配器是**无业务逻辑的翻译层**。多实例防护：同一进程内新 Engine 实例
+创建时旧实例退役（断开连接、停止消费事件），同一条终稿不会被 commit
+两次。daemon 不可达时不吞键，回车/Esc 原样放行；断线后每 10s 心跳重连，
+按引擎状态恢复会话。
 
-分支逐个实现，共享同一 daemon 与控制接口；适配器新增不触碰 daemon。
+daemon 的全局热键只在 `engine-on`（语音输入源激活）时生效——非激活时
+IBus 不会递交 preedit/commit，采集是无效的且易与其它输入法冲突。
 
-## 5. 设计原则
+## 6. 过渡形态与兼容分支
 
-1. **库优先**：能力在 `lvi-core`（平台无关、可 headless 测试），壳与适配器是薄层。
-2. **三级 Provider 开放**：进程内插件 / 本机 sidecar / OpenAI 兼容端点，等价接入。
-3. **双引擎分工**：草稿求快，终稿求准；降级链 + 冒烟预检 + deadline。
-4. **热区分层**：全局/App/题区配额混合注入；自然语言段落优先（引擎支持时），词表兜底。
-5. **防幻觉三原则**：模板化措辞、长度上限、终稿异常缩短即回退草稿。
-6. **忠实性**：后处理只替换明确口头指令词（句号/逗号/换行…），不做激进改写。
-7. **全本地**：识别/上下文/资产零外联；L2 云端端点为可选显式配置。
-8. **实测驱动**：每个机制必须有自动化 E2E 与指标（CER/延迟/回归）背书。
+| 分支 | 框架 | 状态 |
+|---|---|---|
+| IBus 引擎（`engines/ibus`） | IBus（GNOME 默认） | **当前主线，日常使用中** |
+| overlay 注入（`lvi live`） | 无输入法框架环境 | 保留为诊断/过渡路径；剪贴板粘贴 + XTest |
+| fcitx5 / Wayland | fcitx5 addon、zwp_input_method_v2 | 见 [roadmap.md](roadmap.md)，对接同一控制接口 |
 
-## 6. 隐私与部署
+## 7. 设计原则
 
-- 识别、知识库、历史记录全部本地；唯一网络行为是用户显式配置的 L2 端点。
-- 模型资产：`~/models/linux-voice-input/<id>/<version>/`，清单+校验和。
-- 用户配置：`~/.config/linux-voice-input/`（hotwords.txt、post-rules.toml、config.toml）。
+1. **库优先 + 端口隔离**：能力在 `lvi-core`（平台无关、可 headless 测试），
+   壳与适配器是薄层；发行版差异不进核心。
+2. **双引擎分工**：草稿求快（SenseVoice），终稿求准（Qwen3+热词）；
+   模型缺失自动走降级链。
+3. **防幻觉**：静音门 + 分段定稿 + 终稿异常缩短回退草稿，三道护栏。
+4. **忠实性**：后处理只替换明确口头指令词（句号/逗号/换行…），单遍
+   先到先得，用户规则优先。
+5. **全本地**：识别、后处理零外联；听写明文只落本地日志（权限 0600）。
+6. **实测驱动**：机制必须有自动化 E2E 与指标背书（`scripts/night/`）。
+
+## 8. 隐私与部署
+
+- 识别与文本全部本地处理；无任何网络行为。
+- 模型资产：`~/models/linux-voice-input/`（见 README「模型准备」）。
+- 用户配置：`~/.config/linux-voice-input/hotwords.txt`（热词）、
+  `post-rules.toml`（自定义替换规则，优先级高于内置口头标点）。
+- 日志含听写明文：`/tmp/lvi-daemon.log`、`/tmp/lvi-ibus-engine.log`
+  （权限 0600），敏感场景注意日志去向。

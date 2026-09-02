@@ -15,9 +15,9 @@ lvi-engine-sherpa = { path = "../lvi-engine-sherpa" }
 lvi-platform-x11 = { path = "../lvi-platform-x11" }
 crossbeam-channel = "0.5"
 global-hotkey = "0.7"
-eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "x11"] }
-egui = "0.33"
+serde = { workspace = true }
+toml = "0.8"
 
 [features]
-# 麦克风库采集（cpal）。先装系统依赖：sudo apt install -y libasound2-dev pkg-config
+# 麦克风库采集（libpulse）。系统依赖：libpulse-dev + pkg-config
 mic = ["lvi-platform-x11/mic"]

@@ -1,9 +1,11 @@
-//! 文本注入（ADR-011 TextInjector 端口的 X11 适配）。
+//! 定位：文本注入的 X11 实现（overlay 过渡路径专用）。
 //!
-//! 实现：x11rb 纯 Rust XTest（不依赖 enigo/xdotool/libxdo——enigo 在部分
-//! 会话中 keymap 初始化会失败/阻塞，而本注入通道只需要三个按键）。
-//! 策略：**一律剪贴板粘贴**（xclip 写 + Ctrl+V），不经过输入法组合态；
-//! 退格用 XTest BackSpace。非线程安全：统一在注入线程执行（ADR-004）。
+//! 功能：剪贴板写入 + Ctrl+V 粘贴草稿/终稿；XTest BackSpace 退格清稿；
+//! diff 为零时跳过，避免无谓的清稿闪屏。
+//!
+//! 设计原则：只依赖 x11rb 与三个按键（Ctrl/V/BackSpace），不引入
+//! enigo/xdotool——keymap 初始化在部分会话会失败/阻塞；非线程安全，
+//! 统一在注入线程执行。
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -30,22 +32,22 @@ pub struct TextInjectorX11 {
 impl TextInjectorX11 {
     pub fn new() -> Result<Self, String> {
         let (conn, screen_num) =
-            x11rb::connect(None).map_err(|e| format!("X11 连接失败: {e}"))?;
+            x11rb::connect(None).map_err(|e| format!("X11 connect failed: {e}"))?;
         let root = conn
             .setup()
             .roots
             .get(screen_num)
-            .ok_or("无可用屏幕")?
+            .ok_or("no available screen")?
             .root;
 
         // XTest 扩展可用性检查
         let xt = conn
             .xtest_get_version(2, 2)
-            .map_err(|e| format!("XTest 查询失败: {e}"))?
+            .map_err(|e| format!("XTest query failed: {e}"))?
             .reply()
-            .map_err(|e| format!("XTest 应答失败: {e}"))?;
+            .map_err(|e| format!("XTest reply failed: {e}"))?;
         if xt.major_version < 2 {
-            return Err("XTest 扩展不可用".into());
+            return Err("XTest extension unavailable".into());
         }
 
         let (kc_ctrl, kc_v, kc_backspace) = Self::find_keycodes(&conn)?;
@@ -75,7 +77,7 @@ impl TextInjectorX11 {
             }
         }
         for (i, (_ks, name)) in want.iter().enumerate() {
-            found[i].ok_or_else(|| format!("键盘映射中找不到 {name}（布局异常？）"))?;
+            found[i].ok_or_else(|| format!("keysym {name} not found in keymap (unusual layout?)"))?;
         }
         Ok((found[0].unwrap(), found[1].unwrap(), found[2].unwrap()))
     }
@@ -85,7 +87,7 @@ impl TextInjectorX11 {
             .xtest_fake_input(event, kc, 0, self.root, 0, 0, 0)
             .map_err(|e| format!("{e}"))?
             .check()
-            .map_err(|e| format!("XTest 事件失败({event}): {e}"))
+            .map_err(|e| format!("XTest send failed ({event}): {e}"))
     }
 
     fn key_click(&self, kc: Keycode) -> Result<(), String> {
@@ -108,18 +110,18 @@ impl TextInjectorX11 {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .spawn()
-            .map_err(|e| format!("xclip 启动失败（请安装 xclip）: {e}"))?;
+            .map_err(|e| format!("failed to spawn xclip (is xclip installed?): {e}"))?;
         child
             .stdin
             .take()
-            .ok_or("xclip 无 stdin")?
+            .ok_or("xclip stdin unavailable")?
             .write_all(text.as_bytes())
-            .map_err(|e| format!("写剪贴板失败: {e}"))?;
+            .map_err(|e| format!("failed to write clipboard: {e}"))?;
         let status = child.wait().map_err(|e| format!("{e}"))?;
         if status.success() {
             Ok(())
         } else {
-            Err("xclip 退出异常".into())
+            Err("xclip exited abnormally".into())
         }
     }
 
@@ -132,7 +134,7 @@ impl TextInjectorX11 {
         self.ctrl_v()
     }
 
-    /// 用最终文本替换当前草稿；diff 为零时跳过（ADR-012 增强 C）。
+    /// 用最终文本替换当前草稿；diff 为零时跳过，避免无谓的清稿闪屏。
     pub fn replace_draft(&mut self, draft: &str, final_text: &str) -> Result<(), String> {
         if draft == final_text {
             return Ok(());

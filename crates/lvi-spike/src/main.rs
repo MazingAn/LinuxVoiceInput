@@ -1,10 +1,11 @@
-//! 第 0/0.5 步技术验证（README 实施路线）：
-//! - engine=sensevoice：sherpa-onnx + SenseVoice int8，CPU 链路（第 0 步，已通过）
-//! - engine=qwen3：sherpa-onnx + Qwen3-ASR 0.6B int8，实测延迟；可选 hotwords 验证
-//!   嵌入式热词偏置通道（第 0.5 步疑点，ADR-002/008/009）
+//! 定位：引擎与热词通道的验证 CLI（非产品路径）。
+//!
+//! 功能：对 wav 跑 SenseVoice / Qwen3 识别，输出加载/推理延迟与 RTF；
+//! 验证嵌入式热词偏置通道。
+//!
+//! 设计原则：最小实现直接压在 sherpa-onnx 上，验证结论反哺引擎 crate。
 //!
 //! 用法：lvi-spike [--engine sensevoice|qwen3] [--hotwords 词1,词2] <wav>
-//! 模型目录默认 ~/models/linux-voice-input/<id>/<version>（ADR-007 存储布局）。
 
 use std::time::Instant;
 
@@ -48,10 +49,10 @@ fn parse_args() -> Args {
 
 fn main() {
     let args = parse_args();
-    let wave = sherpa_onnx::Wave::read(&args.wav).expect("读取 wav 失败");
+    let wave = sherpa_onnx::Wave::read(&args.wav).expect("failed to read wav");
     let duration = wave.samples().len() as f64 / wave.sample_rate() as f64;
     println!(
-        "engine={} 音频时长 {duration:.2}s 采样率 {}",
+        "engine={} duration {duration:.2}s sample_rate {}",
         args.engine,
         wave.sample_rate()
     );
@@ -79,12 +80,12 @@ fn main() {
                 ..Default::default()
             };
         }
-        other => panic!("未知 engine: {other}（可选 sensevoice | qwen3）"),
+        other => panic!("unknown engine: {other} (sensevoice | qwen3)"),
     }
 
     let t0 = Instant::now();
     let recognizer =
-        sherpa_onnx::OfflineRecognizer::create(&config).expect("创建识别器失败");
+        sherpa_onnx::OfflineRecognizer::create(&config).expect("failed to create recognizer");
     let load = t0.elapsed().as_secs_f64();
 
     let t1 = Instant::now();
@@ -97,9 +98,9 @@ fn main() {
     if let Some(hw) = &args.hotwords {
         println!("hotwords: {hw}");
     }
-    println!("识别结果: {text}");
+    println!("transcript: {text}");
     println!(
-        "加载 {load:.3}s | 识别 {infer:.3}s | RTF {:.3}",
+        "load {load:.3}s | infer {infer:.3}s | RTF {:.3}",
         infer / duration
     );
 }
